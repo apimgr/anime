@@ -73,99 +73,99 @@
 </article>
 {{else if eq .Page "privacy"}}
 <article class="container container-md">
-    <header class="page-header"><h1 class="page-title">Privacy Policy</h1><p class="page-lead">How Anime Quotes handles requests, browser preferences, and reports.</p></header>
+    <header class="page-header"><h1 class="page-title">{{t .Lang "info.privacy.title"}}</h1><p class="page-lead">{{t .Lang "info.privacy.lead"}}</p></header>
     <section id="summary" class="section-card" aria-labelledby="privacy-summary-title">
-        <h2 id="privacy-summary-title">Summary</h2>
-        <p>Build: {{.BuildDate}}</p>
-        <ul><li>Quote data is embedded in the application.</li><li>{{if .DataSold}}Visitor data may be shared with or sold to third parties as described below.{{else}}We do not sell visitor data.{{end}}</li><li>Search terms may appear in request logs.</li><li>Theme, language, and consent choices stay in first-party browser cookies.</li></ul>
+        <h2 id="privacy-summary-title">{{t .Lang "info.privacy.summary"}}</h2>
+        <p>{{t .Lang "info.privacy.build"}}: {{.BuildDate}}</p>
+        <ul><li>{{t .Lang "info.privacy.quote_embedded"}}</li><li>{{if .DataSold}}{{t .Lang "info.privacy.data_shared"}}{{else}}{{t .Lang "info.privacy.no_data_sold"}}{{end}}</li><li>{{t .Lang "info.privacy.search_logged"}}</li><li>{{t .Lang "info.privacy.cookies_first_party"}}</li></ul>
     </section>
     <section id="cookies" class="section-card" aria-labelledby="privacy-cookies">
-        <h2 id="privacy-cookies">Cookie policy</h2>
+        <h2 id="privacy-cookies">{{t .Lang "info.privacy.cookie_policy"}}</h2>
         <ul>
-            <li><strong>Essential:</strong> {{.EssentialCookieDescription}}</li>
-            <li><strong>Preferences:</strong> {{.PreferenceCookieDescription}}</li>
-            <li><strong>Analytics:</strong> {{.AnalyticsCookieDescription}}</li>
-            <li><strong>Consent:</strong> stores the visitor's cookie-consent choice in a first-party cookie.</li>
+            <li><strong>{{t .Lang "info.privacy.essential"}}:</strong> {{.EssentialCookieDescription}}</li>
+            <li><strong>{{t .Lang "info.privacy.preferences"}}:</strong> {{.PreferenceCookieDescription}}</li>
+            <li><strong>{{t .Lang "info.privacy.analytics"}}:</strong> {{.AnalyticsCookieDescription}}</li>
+            <li><strong>{{t .Lang "info.privacy.consent"}}:</strong> {{t .Lang "info.privacy.consent_description"}}</li>
         </ul>
-        <p>Manage cookie choices on the <a href="/server/preferences">preferences page</a>.</p>
+        <p><a href="/server/preferences">{{t .Lang "info.privacy.manage_cookie_choices"}}</a></p>
     </section>
     <section id="data-collection" class="section-card" aria-labelledby="privacy-collection">
-        <h2 id="privacy-collection">Data collection</h2>
-        <p>Search terms are sent as URL query parameters so the service can filter quotes. The server logs request method, URI, and duration; search terms may therefore appear in logged request URIs. The request address is used for rate limiting and abuse prevention.</p>
-        <p>Visitors who submit a report provide the name, reply address, and report content needed to review and respond to it.</p>
+        <h2 id="privacy-collection">{{t .Lang "info.privacy.data_collection"}}</h2>
+        <p>{{t .Lang "info.privacy.collection_details"}}</p>
+        <p>{{t .Lang "info.privacy.report_details"}}</p>
     </section>
     <section id="data-usage" class="section-card" aria-labelledby="privacy-usage">
-        <h2 id="privacy-usage">Data usage</h2>
-        <p>Request data supports quote search, service operation, and abuse prevention. Report details are used to review and respond to the visitor's request. {{if .DataSold}}Visitor data may be shared with or sold to third parties as described by the service operator.{{else}}Visitor data is not sold or used for targeted advertising.{{end}}</p>
+        <h2 id="privacy-usage">{{t .Lang "info.privacy.data_usage"}}</h2>
+        <p>{{t .Lang "info.privacy.usage_details"}} {{if .DataSold}}{{t .Lang "info.privacy.data_shared_operator"}}{{else}}{{t .Lang "info.privacy.no_targeted_ads"}}{{end}}</p>
     </section>
     <section id="data-security" class="section-card" aria-labelledby="privacy-security">
-        <h2 id="privacy-security">Data security</h2>
-        <p>Application secrets are stored with restricted file permissions. Security reports are protected at rest when stored. Operators should serve public traffic over HTTPS and restrict access to application data and logs.</p>
+        <h2 id="privacy-security">{{t .Lang "info.privacy.data_security"}}</h2>
+        <p>{{t .Lang "info.privacy.security_details"}}</p>
     </section>
     <section id="data-storage" class="section-card" aria-labelledby="privacy-storage">
-        <h2 id="privacy-storage">Data storage</h2>
-        <p>The quote collection is embedded in the application binary. {{if .DataStoredOnServer}}Application data is stored on this server.{{else}}Some application data is stored outside this server.{{end}} Operational secrets and short-lived form challenges are kept in the configured local database. Optional release discovery and updates use GitHub Releases.</p>
+        <h2 id="privacy-storage">{{t .Lang "info.privacy.data_storage"}}</h2>
+        <p>{{t .Lang "info.privacy.quote_embedded"}} {{if .DataStoredOnServer}}{{t .Lang "info.privacy.stored_on_server"}}{{else}}{{t .Lang "info.privacy.stored_elsewhere"}}{{end}} {{t .Lang "info.privacy.storage_details"}}</p>
     </section>
     <section id="data-retention" class="section-card" aria-labelledby="privacy-retention">
-        <h2 id="privacy-retention">Data retention</h2>
-        <p>Preference values remain in the visitor's browser and are not stored as profiles. {{.PrivacyRetention}} Report retention follows the configured reporting process.</p>
+        <h2 id="privacy-retention">{{t .Lang "info.privacy.data_retention"}}</h2>
+        <p>{{t .Lang "info.privacy.preference_retention"}} {{.PrivacyRetention}} {{t .Lang "info.privacy.report_retention"}}</p>
     </section>
     <section id="third-parties" class="section-card" aria-labelledby="privacy-third-parties">
-        <h2 id="privacy-third-parties">Third parties</h2>
-        <p>Serving quotes and checking health do not contact external services. The explicit update command and CLI release discovery contact GitHub Releases.</p>
-        {{if .ThirdPartyServices}}<ul>{{range .ThirdPartyServices}}<li>{{.Name}}: {{.Purpose}}. Data sent: {{.DataSent}}. {{if .PolicyURL}}<a href="{{.PolicyURL}}">Privacy policy</a>{{end}}</li>{{end}}</ul>{{end}}
+        <h2 id="privacy-third-parties">{{t .Lang "info.privacy.third_parties"}}</h2>
+        <p>{{t .Lang "info.privacy.third_party_details"}}</p>
+        {{if .ThirdPartyServices}}<ul>{{range .ThirdPartyServices}}<li>{{.Name}}: {{.Purpose}}. {{tf $.Lang "info.privacy.data_sent" "data" .DataSent}} {{if .PolicyURL}}<a href="{{.PolicyURL}}">{{t $.Lang "info.privacy.policy"}}</a>{{end}}</li>{{end}}</ul>{{end}}
     </section>
     <section id="your-rights" class="section-card" aria-labelledby="privacy-rights">
-        <h2 id="privacy-rights">Your rights</h2>
-        <p>There are no visitor accounts or profiles to export. Preference values can be exported from the <a href="/server/preferences/sync">preferences sync page</a> or erased from this browser through Reset. Submit a privacy request through the configured contact information below.</p>
+        <h2 id="privacy-rights">{{t .Lang "info.privacy.your_rights"}}</h2>
+        <p>{{t .Lang "info.privacy.rights_details"}}</p>
     </section>
-    {{if .DataSold}}<section id="ccpa-opt-out" class="section-card" aria-labelledby="privacy-ccpa"><h2 id="privacy-ccpa">Do Not Sell or Share My Personal Information</h2><p>Use the <a href="/server/preferences">preferences page</a> to record or change your opt-out choice.</p></section>{{end}}
+    {{if .DataSold}}<section id="ccpa-opt-out" class="section-card" aria-labelledby="privacy-ccpa"><h2 id="privacy-ccpa">{{t .Lang "info.privacy.opt_out_title"}}</h2><p>{{t .Lang "info.privacy.opt_out_details"}}</p></section>{{end}}
     <section id="manage-preferences" class="section-card" aria-labelledby="privacy-manage">
-        <h2 id="privacy-manage">Manage preferences</h2>
-        <p><a href="/server/preferences">Open cookie and browser preferences</a> to change consent or reset noncredential site data.</p>
+        <h2 id="privacy-manage">{{t .Lang "info.privacy.manage_preferences"}}</h2>
+        <p>{{t .Lang "info.privacy.manage_preferences_details"}}</p>
     </section>
     {{if .OperatorPrivacy}}<section class="section-card operator-page-content">{{.OperatorPrivacy}}</section>{{end}}
     <section id="contact" class="section-card" aria-labelledby="privacy-contact">
-        <h2 id="privacy-contact">Contact</h2>
-        {{if .DPOEmail}}{{if .DPOName}}<p>{{.DPOName}}</p>{{end}}<p><a href="mailto:{{.DPOEmail}}">{{.DPOEmail}}</a></p>{{else}}<p>For privacy-related questions or requests, see the <a href="/server/security">available reporting channels</a>.</p>{{end}}
+        <h2 id="privacy-contact">{{t .Lang "info.contact.title"}}</h2>
+        {{if .DPOEmail}}{{if .DPOName}}<p>{{.DPOName}}</p>{{end}}<p><a href="mailto:{{.DPOEmail}}">{{.DPOEmail}}</a></p>{{else}}<p>{{t .Lang "info.privacy.contact_fallback"}}</p>{{end}}
     </section>
 </article>
 {{else if eq .Page "terms"}}
 <article class="container container-md">
-    <header class="page-header"><h1 class="page-title">Terms of Service</h1><p class="page-lead">Terms for using Anime Quotes API.</p></header>
+    <header class="page-header"><h1 class="page-title">{{t .Lang "info.terms.title"}}</h1><p class="page-lead">{{t .Lang "info.terms.lead"}}</p></header>
     {{if .OperatorTerms}}
-    <section class="section-card" aria-labelledby="terms-operator"><h2 id="terms-operator">Terms</h2>{{.OperatorTerms}}</section>
+    <section class="section-card" aria-labelledby="terms-operator"><h2 id="terms-operator">{{t .Lang "info.terms.title"}}</h2>{{.OperatorTerms}}</section>
     {{else}}
     <section class="section-card" aria-labelledby="terms-acceptance">
-        <h2 id="terms-acceptance">Acceptance</h2>
-        <p>Using Anime Quotes API means accepting these terms; stop using the service if you do not agree.</p>
+        <h2 id="terms-acceptance">{{t .Lang "info.terms.acceptance"}}</h2>
+        <p>{{t .Lang "info.terms.acceptance_details"}}</p>
     </section>
     <section class="section-card" aria-labelledby="terms-use">
-        <h2 id="terms-use">Acceptable use</h2>
-        <p>No unlawful use, abuse of other people, or attempt to bypass rate limits or access controls. Do not test beyond the <a href="/server/security/policy">security policy</a>.</p>
+        <h2 id="terms-use">{{t .Lang "info.terms.acceptable_use"}}</h2>
+        <p>{{t .Lang "info.terms.use_details"}}</p>
     </section>
     <section class="section-card" aria-labelledby="terms-liability">
-        <h2 id="terms-liability">Liability</h2>
-        <p>The service is provided as is, without warranty of any kind. To the extent the law allows, the operator is not liable for loss arising from its use.</p>
+        <h2 id="terms-liability">{{t .Lang "info.terms.liability"}}</h2>
+        <p>{{t .Lang "info.terms.liability_details"}}</p>
     </section>
     <section class="section-card" aria-labelledby="terms-changes">
-        <h2 id="terms-changes">Changes</h2>
-        <p>The terms may change; the current text on this page applies from the moment it is published.</p>
+        <h2 id="terms-changes">{{t .Lang "info.terms.changes"}}</h2>
+        <p>{{t .Lang "info.terms.changes_details"}}</p>
     </section>
     <section class="section-card" aria-labelledby="terms-governing-law">
-        <h2 id="terms-governing-law">Governing law</h2>
-        <p>The law of the place where the operator is established applies, unless the operator's own terms text names another.</p>
+        <h2 id="terms-governing-law">{{t .Lang "info.terms.governing_law"}}</h2>
+        <p>{{t .Lang "info.terms.governing_law_details"}}</p>
     </section>
     {{end}}
 </article>
 {{else if eq .Page "dpo"}}
 <article class="container container-md">
-    <header class="page-header"><h1 class="page-title">Data Protection Officer</h1><p class="page-lead">Privacy contact information.</p></header>
+    <header class="page-header"><h1 class="page-title">{{t .Lang "info.dpo.title"}}</h1><p class="page-lead">{{t .Lang "info.dpo.lead"}}</p></header>
     <section class="section-card" aria-labelledby="dpo-contact">
-        <h2 id="dpo-contact">Contact</h2>
+        <h2 id="dpo-contact">{{t .Lang "info.contact.title"}}</h2>
         {{if .DPOName}}<p>{{.DPOName}}</p>{{end}}
-        {{if .DPOEmail}}<p><a href="mailto:{{.DPOEmail}}">{{.DPOEmail}}</a></p>{{else}}<p>No public contact address is configured. See the <a href="/server/security">security page</a> for reporting information.</p>{{end}}
-        <p><a href="/server/privacy">Privacy policy</a> · <a href="/server/security">Reporting information</a></p>
+        {{if .DPOEmail}}<p><a href="mailto:{{.DPOEmail}}">{{.DPOEmail}}</a></p>{{else}}<p>{{t .Lang "info.dpo.no_contact"}}</p>{{end}}
+        <p><a href="/server/privacy">{{t .Lang "info.privacy.title"}}</a> · <a href="/server/security">{{t .Lang "info.dpo.reporting_info"}}</a></p>
     </section>
 </article>
 {{end}}
@@ -175,29 +175,29 @@
 {{define "contact-content"}}
 <article class="container container-md">
     <header class="page-header">
-        <h1 class="page-title">{{if .ContactChooser}}Report{{else}}{{.ContactTypeTitle}}{{end}}</h1>
-        <p class="page-lead">This form is only for security reports, terms violations at a URL on this site, DMCA notices and privacy requests. It cannot be used for support, bug reports, feature requests or general questions.</p>
+        <h1 class="page-title">{{t .Lang "info.contact.report"}}</h1>
+        <p class="page-lead">{{t .Lang "info.contact.lead"}}</p>
     </header>
     {{if .ContactChooser}}
     <section class="section-card" aria-labelledby="contact-types">
-        <h2 id="contact-types">Choose a report type</h2>
+        <h2 id="contact-types">{{t .Lang "info.contact.choose_type"}}</h2>
         <ul>
             {{range .ContactTypes}}<li><a href="/server/contact?type={{.Type}}">{{.Label}}</a></li>{{end}}
         </ul>
     </section>
     <section class="section-card" aria-labelledby="contact-security">
-        <h2 id="contact-security">Security issues</h2>
-        <p>To report a security vulnerability, consult our <a href="/server/security">security policy</a>.</p>
+        <h2 id="contact-security">{{t .Lang "info.contact.security_issues"}}</h2>
+        <p><a href="/server/security">{{t .Lang "info.contact.security_issue_details"}}</a>.</p>
     </section>
     <section class="section-card" aria-labelledby="contact-abuse">
-        <h2 id="contact-abuse">Abuse reports</h2>
-        <p>To report abusive content or a terms violation, choose the type Abuse above. To send a DMCA notice, choose the type DMCA.{{if .AbuseEmail}} Or email <a href="mailto:{{.AbuseEmail}}">{{.AbuseEmail}}</a>.{{end}}</p>
+        <h2 id="contact-abuse">{{t .Lang "info.contact.abuse_reports"}}</h2>
+        <p>{{t .Lang "info.contact.abuse_details"}}{{if .AbuseEmail}} <a href="mailto:{{.AbuseEmail}}">{{tf .Lang "info.contact.email_sentence" "address" .AbuseEmail}}</a>{{end}}</p>
     </section>
     {{else}}
-    {{if .ContactErrors}}<div role="alert"><p>Please correct the following fields:</p><ul>{{range $field, $message := .ContactErrors}}<li>{{$field}}: {{$message}}</li>{{end}}</ul></div>{{end}}
+    {{if .ContactErrors}}<div role="alert"><p>{{t .Lang "info.contact.correct_fields"}}</p><ul>{{range $field, $message := .ContactErrors}}<li>{{if index $.ContactFieldLabels $field}}{{index $.ContactFieldLabels $field}}{{else}}{{$field}}{{end}}: {{$message}}</li>{{end}}</ul></div>{{end}}
     {{if .ContactError}}<p role="alert">{{.ContactError}}</p>{{end}}
     <section class="section-card" aria-labelledby="contact-form-heading">
-    <h2 id="contact-form-heading">{{if .ContactChooser}}Choose a report type{{else}}{{.ContactTypeTitle}}{{end}}</h2>
+    <h2 id="contact-form-heading">{{if .ContactChooser}}{{t .Lang "info.contact.choose_type"}}{{else}}{{.ContactTypeTitle}}{{end}}</h2>
     <form action="/server/contact" method="post">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
         <input type="hidden" name="type" value="{{.ContactType}}">
@@ -206,81 +206,81 @@
         {{range .ContactFields}}
         <div class="form-group">
             {{if eq .Type "textarea"}}
-            <label for="contact-{{.Name}}">{{.Label}}{{if .Required}} <span>(required)</span>{{else}} <span>(optional)</span>{{end}}</label>
+            <label for="contact-{{.Name}}">{{.Label}}{{if .Required}} <span>({{t $.Lang "info.contact.required"}})</span>{{else}} <span>({{t $.Lang "info.contact.optional"}})</span>{{end}}</label>
             <textarea class="form-input" id="contact-{{.Name}}" name="{{.Name}}" {{if .Required}}required{{end}} {{if .MaxLength}}maxlength="{{.MaxLength}}"{{end}}>{{index $.ContactValues .Name}}</textarea>
             {{else if eq .Type "checkbox"}}
-            <label><input type="checkbox" name="{{.Name}}" value="true" {{if .Required}}required{{end}} {{if eq (index $.ContactValues .Name) "true"}}checked{{end}}> {{.Label}}{{if .Required}} <span>(required)</span>{{else}} <span>(optional)</span>{{end}}</label>
+            <label><input type="checkbox" name="{{.Name}}" value="true" {{if .Required}}required{{end}} {{if eq (index $.ContactValues .Name) "true"}}checked{{end}}> {{.Label}}{{if .Required}} <span>({{t $.Lang "info.contact.required"}})</span>{{else}} <span>({{t $.Lang "info.contact.optional"}})</span>{{end}}</label>
             {{else if eq .Type "select"}}
-            <label for="contact-{{.Name}}">{{.Label}}{{if .Required}} <span>(required)</span>{{else if .RequiredWhen}} <span>(required when {{.RequiredWhen.Field}} is {{.RequiredWhen.Equals}})</span>{{else}} <span>(optional)</span>{{end}}</label>
+            <label for="contact-{{.Name}}">{{.Label}}{{if .Required}} <span>({{t $.Lang "info.contact.required"}})</span>{{else if .RequiredWhen}} <span>({{tf $.Lang "info.contact.required_when" "field" (t $.Lang (printf "info.contact.fields.%s" .RequiredWhen.Field)) "value" (t $.Lang (printf "info.contact.options.%s" .RequiredWhen.Equals))}})</span>{{else}} <span>({{t $.Lang "info.contact.optional"}})</span>{{end}}</label>
             <select class="form-input" id="contact-{{.Name}}" name="{{.Name}}" {{if .Required}}required{{end}}>
-                <option value="">Choose one</option>
-                {{range .Options}}<option value="{{.}}">{{.}}</option>{{end}}
+                <option value="">{{t $.Lang "info.contact.choose_one"}}</option>
+                {{range .Options}}<option value="{{.}}">{{t $.Lang (printf "info.contact.options.%s" .)}}</option>{{end}}
             </select>
             {{else}}
-            <label for="contact-{{.Name}}">{{.Label}}{{if .Required}} <span>(required)</span>{{else if .RequiredWhen}} <span>(required when {{.RequiredWhen.Field}} is {{.RequiredWhen.Equals}})</span>{{else}} <span>(optional)</span>{{end}}</label>
+            <label for="contact-{{.Name}}">{{.Label}}{{if .Required}} <span>({{t $.Lang "info.contact.required"}})</span>{{else if .RequiredWhen}} <span>({{tf $.Lang "info.contact.required_when" "field" (t $.Lang (printf "info.contact.fields.%s" .RequiredWhen.Field)) "value" (t $.Lang (printf "info.contact.options.%s" .RequiredWhen.Equals))}})</span>{{else}} <span>({{t $.Lang "info.contact.optional"}})</span>{{end}}</label>
             <input class="form-input" id="contact-{{.Name}}" name="{{.Name}}" type="{{.Type}}" value="{{index $.ContactValues .Name}}" {{if .Options}}list="contact-options-{{.Name}}"{{end}} {{if .Required}}required{{end}} {{if .MaxLength}}maxlength="{{.MaxLength}}"{{end}}>
             {{if .Options}}<datalist id="contact-options-{{.Name}}">{{range .Options}}<option value="{{.}}">{{end}}</datalist>{{end}}
             {{end}}
         </div>
         {{end}}
         {{if eq .CaptchaProvider "simple"}}
-        <div class="form-group"><label for="contact-captcha">Answer: {{.CaptchaQuestion}}</label><input class="form-input" id="contact-captcha" name="captcha_answer" inputmode="numeric" required><input type="hidden" name="captcha_id" value="{{.CaptchaID}}"></div>
+        <div class="form-group"><label for="contact-captcha">{{t .Lang "info.contact.answer"}}: {{.CaptchaQuestion}}</label><input class="form-input" id="contact-captcha" name="captcha_answer" inputmode="numeric" required><input type="hidden" name="captcha_id" value="{{.CaptchaID}}"></div>
         {{else if eq .CaptchaProvider "recaptcha"}}
         <div class="g-recaptcha" data-sitekey="{{.CaptchaSiteKey}}"></div>
         <script src="https://www.google.com/recaptcha/api.js" async defer></script>
-        <noscript><div class="form-group"><label for="contact-captcha">Answer: {{.CaptchaQuestion}}</label><input class="form-input" id="contact-captcha" name="captcha_answer" inputmode="numeric" required><input type="hidden" name="captcha_id" value="{{.CaptchaID}}"></div></noscript>
+        <noscript><div class="form-group"><label for="contact-captcha">{{t .Lang "info.contact.answer"}}: {{.CaptchaQuestion}}</label><input class="form-input" id="contact-captcha" name="captcha_answer" inputmode="numeric" required><input type="hidden" name="captcha_id" value="{{.CaptchaID}}"></div></noscript>
         {{else}}
         <div class="h-captcha" data-sitekey="{{.CaptchaSiteKey}}"></div>
         <script src="https://js.hcaptcha.com/1/api.js" async defer></script>
-        <noscript><div class="form-group"><label for="contact-captcha">Answer: {{.CaptchaQuestion}}</label><input class="form-input" id="contact-captcha" name="captcha_answer" inputmode="numeric" required><input type="hidden" name="captcha_id" value="{{.CaptchaID}}"></div></noscript>
+        <noscript><div class="form-group"><label for="contact-captcha">{{t .Lang "info.contact.answer"}}: {{.CaptchaQuestion}}</label><input class="form-input" id="contact-captcha" name="captcha_answer" inputmode="numeric" required><input type="hidden" name="captcha_id" value="{{.CaptchaID}}"></div></noscript>
         {{end}}
-        <div class="contact-honeypot" aria-hidden="true"><label for="contact-website">Leave this field empty</label><input id="contact-website" name="website" tabindex="-1" autocomplete="off"></div>
-        <button class="btn btn-primary" type="submit">Send report</button>
+        <div class="contact-honeypot" aria-hidden="true"><label for="contact-website">{{t .Lang "info.contact.leave_empty"}}</label><input id="contact-website" name="website" tabindex="-1" autocomplete="off"></div>
+        <button class="btn btn-primary" type="submit">{{t .Lang "info.contact.send_report"}}</button>
     </form>
     </section>
-    <p>To report a security vulnerability, see <a href="/server/security">security information</a>.</p>
+    <p><a href="/server/security">{{t .Lang "info.contact.security_issue_details"}}</a>.</p>
     {{end}}
 </article>
 {{end}}
 
 {{define "contact-review-content"}}
 <article class="container container-md">
-    <header class="page-header"><h1 class="page-title">Review your report</h1><p class="page-lead">Check the report details before sending them.</p></header>
+    <header class="page-header"><h1 class="page-title">{{t .Lang "info.contact.review_title"}}</h1><p class="page-lead">{{t .Lang "info.contact.review_lead"}}</p></header>
         <section class="section-card" aria-labelledby="contact-review-title">
-            <h2 id="contact-review-title">Report details</h2>
+            <h2 id="contact-review-title">{{t .Lang "info.contact.report_details"}}</h2>
             {{if .ReviewError}}<p role="alert">{{.ReviewError}}</p>{{end}}
-            <dl><dt>Email address</dt><dd class="contact-review-email">{{index .ContactValues "email" 0}}</dd><dt>Type</dt><dd>{{.ContactType}}</dd><dt>Subject</dt><dd>{{index .ContactValues "subject" 0}}</dd></dl>
+            <dl><dt>{{t .Lang "info.contact.email_address"}}</dt><dd class="contact-review-email">{{index .ContactValues "email" 0}}</dd><dt>{{t .Lang "info.contact.type"}}</dt><dd>{{t .Lang (printf "info.contact.type_labels.%s" .ContactType)}}</dd><dt>{{t .Lang "info.contact.subject"}}</dt><dd>{{index .ContactValues "subject" 0}}</dd></dl>
             <form method="post" action="/server/contact">
                 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
                 {{range $name, $values := .ContactValues}}{{if and (ne $name "website") (ne $name "captcha_id") (ne $name "captcha_answer") (ne $name "captcha_response") (ne $name "g-recaptcha-response") (ne $name "h-captcha-response")}}{{range $values}}<input type="hidden" name="{{$name}}" value="{{.}}">{{end}}{{end}}{{end}}
                 <input type="hidden" name="step" value="confirm">
                 <input type="hidden" name="review_token" value="{{.ReviewToken}}">
-                <label><input type="checkbox" name="confirmed" value="true" required> This email address is correct, and this is a genuine report, not an advertisement, a solicitation or spam</label>
-                <button class="btn btn-primary" type="submit">Confirm and send</button>
+                <label><input type="checkbox" name="confirmed" value="true" required> {{t .Lang "info.contact.confirm_report"}}</label>
+                <button class="btn btn-primary" type="submit">{{t .Lang "info.contact.confirm_send"}}</button>
             </form>
             <form method="post" action="/server/contact">
                 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
                 {{range $name, $values := .ContactValues}}{{if and (ne $name "website") (ne $name "captcha_id") (ne $name "captcha_answer") (ne $name "captcha_response") (ne $name "g-recaptcha-response") (ne $name "h-captcha-response")}}{{range $values}}<input type="hidden" name="{{$name}}" value="{{.}}">{{end}}{{end}}{{end}}
                 <input type="hidden" name="step" value="edit">
-                <button class="btn btn-secondary" type="submit">Edit report</button>
+                <button class="btn btn-secondary" type="submit">{{t .Lang "info.contact.edit_report"}}</button>
             </form>
         </section>
 </article>
 {{end}}
 
 {{define "contact-success-content"}}
-<article class="container container-sm"><header class="page-header"><h1 class="page-title">Report received</h1></header><section class="section-card" aria-labelledby="contact-success"><h2 id="contact-success">Status</h2><p>{{.SuccessMessage}}</p></section></article>
+<article class="container container-sm"><header class="page-header"><h1 class="page-title">{{t .Lang "info.contact.report_received"}}</h1></header><section class="section-card" aria-labelledby="contact-success"><h2 id="contact-success">{{t .Lang "info.contact.status"}}</h2><p>{{.SuccessMessage}}</p></section></article>
 {{end}}
 
 {{define "security-report-content"}}
 <article class="container container-sm">
-    <nav class="breadcrumb" aria-label="Breadcrumb"><a href="/server/security">{{t .Lang "footer.security"}}</a></nav>
-    <header class="page-header"><h1 class="page-title">Security report status</h1><p class="page-lead">Private status for report {{.Report.TrackingID}}</p></header>
+    <nav class="breadcrumb" aria-label="{{t .Lang "a11y.breadcrumb"}}"><a href="/server/security">{{t .Lang "footer.security"}}</a></nav>
+    <header class="page-header"><h1 class="page-title">{{t .Lang "info.security.report_status"}}</h1><p class="page-lead">{{tf .Lang "info.security.private_report_status" "id" .Report.TrackingID}}</p></header>
     <section class="section-card" aria-labelledby="report-status">
-        <h2 id="report-status">Current status</h2>
-        <p>{{.Report.Status}}</p>
-        <p>Severity: {{.Report.Severity}}</p>
-        {{if .Report.DisclosureDate}}<p>Expected disclosure date: {{.Report.DisclosureDate}}</p>{{end}}
+        <h2 id="report-status">{{t .Lang "info.security.current_status"}}</h2>
+        <p>{{t .Lang (printf "info.security.status.%s" .Report.Status)}}</p>
+        <p>{{t .Lang "info.security.severity"}}: {{t .Lang (printf "info.security.severity_levels.%s" .Report.Severity)}}</p>
+        {{if .Report.DisclosureDate}}<p>{{t .Lang "info.security.expected_disclosure"}}: {{.Report.DisclosureDate}}</p>{{end}}
         {{if .Report.ResearcherComment}}<p>{{.Report.ResearcherComment}}</p>{{end}}
     </section>
 </article>
@@ -288,40 +288,40 @@
 
 {{define "security-content"}}
 <article class="container container-md">
-    {{if ne .Page "security"}}<nav class="breadcrumb" aria-label="Breadcrumb"><a href="/server/security">← Security</a></nav>{{end}}
+    {{if ne .Page "security"}}<nav class="breadcrumb" aria-label="{{t .Lang "a11y.breadcrumb"}}"><a href="/server/security">{{t .Lang "info.security.back"}}</a></nav>{{end}}
     {{if eq .Page "security"}}
-    <header class="page-header"><h1 class="page-title">Security</h1><p class="page-lead">How to report a security vulnerability affecting this project.</p></header>
+    <header class="page-header"><h1 class="page-title">{{t .Lang "info.security.title"}}</h1><p class="page-lead">{{t .Lang "info.security.lead"}}</p></header>
     <section class="section-card" aria-labelledby="security-report">
-        <h2 id="security-report">Report a vulnerability</h2>
-        <p>Use <a href="{{.ReportURL}}">GitHub private vulnerability reporting</a>. Do not publish vulnerability details in an issue or pull request.</p>
-        {{if .SecurityEmail}}<p>Email: <a href="mailto:{{.SecurityEmail}}">{{.SecurityEmail}}</a></p>{{end}}
-        {{if .PGPKeyURL}}<p><a href="{{.PGPKeyURL}}">Download the OpenPGP encryption key</a></p>{{end}}
-        {{if .SecurityReportURL}}<p>For a deployed instance, <a href="{{.SecurityReportURL}}">submit a confidential security report</a>.</p>{{end}}
-        {{if .OtherReportURL}}<p>For terms violations, DMCA notices, or privacy requests, use the <a href="{{.OtherReportURL}}">report form</a>.</p>{{end}}
+        <h2 id="security-report">{{t .Lang "info.security.report_vulnerability"}}</h2>
+        <p><a href="{{.ReportURL}}">{{t .Lang "info.security.private_reporting"}}</a>. {{t .Lang "info.security.do_not_publish"}}</p>
+        {{if .SecurityEmail}}<p>{{t .Lang "info.contact.email_address"}}: <a href="mailto:{{.SecurityEmail}}">{{.SecurityEmail}}</a></p>{{end}}
+        {{if .PGPKeyURL}}<p><a href="{{.PGPKeyURL}}">{{t .Lang "info.security.download_pgp"}}</a></p>{{end}}
+        {{if .SecurityReportURL}}<p><a href="{{.SecurityReportURL}}">{{t .Lang "info.security.deployed_report"}}</a></p>{{end}}
+        {{if .OtherReportURL}}<p><a href="{{.OtherReportURL}}">{{t .Lang "info.security.other_reports"}}</a></p>{{end}}
     </section>
     <section class="section-card" aria-labelledby="security-resources">
-        <h2 id="security-resources">Security resources</h2>
-        <p>Security contact information expires {{.SecurityExpires}}.</p>
+        <h2 id="security-resources">{{t .Lang "info.security.resources"}}</h2>
+        <p>{{tf .Lang "info.security.contact_expires" "date" .SecurityExpires}}</p>
         <ul>
-            <li><a href="/server/security/policy">Disclosure policy</a></li>
-            <li><a href="/server/security/thanks">Acknowledgments</a></li>
-            <li><a href="/.well-known/security.txt">Machine-readable security contact information</a></li>
+            <li><a href="/server/security/policy">{{t .Lang "info.security.disclosure_policy"}}</a></li>
+            <li><a href="/server/security/thanks">{{t .Lang "info.security.acknowledgments"}}</a></li>
+            <li><a href="/.well-known/security.txt">{{t .Lang "info.security.machine_contact"}}</a></li>
         </ul>
     </section>
     {{else if eq .Page "security-policy"}}
-    <header class="page-header"><h1 class="page-title">Disclosure policy</h1><p class="page-lead">A coordinated process for reporting and resolving security issues in this project.</p></header>
+    <header class="page-header"><h1 class="page-title">{{t .Lang "info.security.disclosure_policy"}}</h1><p class="page-lead">{{t .Lang "info.security.policy_lead"}}</p></header>
     {{range $index, $section := .DisclosurePolicy}}
     <section class="section-card" aria-labelledby="policy-{{$index}}">
         <h2 id="policy-{{$index}}">{{$section.Title}}</h2>
-        <p>{{$section.Content}}{{if $section.Link}} <a href="{{$section.Link}}">{{$section.Link}}</a>{{end}}</p>
+        <p>{{if $section.Link}}<a href="{{$section.Link}}">{{$section.Content}}</a>{{else}}{{$section.Content}}{{end}}</p>
     </section>
     {{end}}
     {{else}}
-    <header class="page-header"><h1 class="page-title">Security acknowledgments</h1><p class="page-lead">Researchers credited for responsibly disclosed vulnerabilities.</p></header>
+    <header class="page-header"><h1 class="page-title">{{t .Lang "info.security.acknowledgments"}}</h1><p class="page-lead">{{t .Lang "info.security.thanks_lead"}}</p></header>
     <section class="section-card" aria-labelledby="security-thanks">
-        <h2 id="security-thanks">Acknowledgments</h2>
-        {{range .ThanksEntries}}<p>{{.credit}} — {{.severity}}, disclosed {{.date}}</p>{{else}}
-        <p>No researchers have been listed.</p>
+        <h2 id="security-thanks">{{t .Lang "info.security.thanks_lead"}}</h2>
+        {{range .ThanksEntries}}<p>{{.credit}} — {{t $.Lang (printf "info.security.severity_levels.%s" .severity)}}, {{tf $.Lang "info.security.disclosed_on" "date" .date}}</p>{{else}}
+        <p>{{t .Lang "info.security.no_researchers"}}</p>
         {{end}}
     </section>
     {{end}}
@@ -330,10 +330,11 @@
 
 {{define "error-content"}}
 <article class="container container-sm">
-    <header class="page-header"><h1 class="page-title">{{.ErrorStatus}} {{.ErrorMessage}}</h1><p class="page-lead">The requested page could not be served.</p></header>
+    <nav class="breadcrumb" aria-label="{{t .Lang "a11y.breadcrumb"}}"><a href="{{.ErrorBreadcrumbURL}}">{{.ErrorBreadcrumbLabel}}</a></nav>
+    <header class="page-header"><h1 class="page-title">{{.ErrorStatus}} {{.ErrorMessage}}</h1><p class="page-lead">{{t .Lang "info.error.unavailable"}}</p></header>
     <section class="section-card" aria-labelledby="error-next">
-        <h2 id="error-next">Continue</h2>
-        <p><a href="/">Return to the home page</a> or <a href="/server/help">open help</a>.</p>
+        <h2 id="error-next">{{t .Lang "info.error.continue"}}</h2>
+        <p><a href="/">{{t .Lang "info.error.home"}}</a> <a href="/server/help">{{t .Lang "info.error.help"}}</a></p>
     </section>
 </article>
 {{end}}
@@ -341,33 +342,33 @@
 {{define "health-content"}}
 <article class="container container-md">
     <header class="page-header"><h1 class="page-title">{{t .Lang "home.health_check"}}</h1><p class="page-lead">{{t .Lang "home.health_check_description"}}</p></header>
-    <section class="section-card" aria-labelledby="health-service"><h2 id="health-service">Service</h2><dl>
-        <dt>Status</dt><dd>{{.HealthStatus}}</dd>
-        <dt>Version</dt><dd>{{.Version}}</dd>
-        <dt>Go version</dt><dd>{{.GoVersion}}</dd>
-        <dt>Commit</dt><dd>{{.CommitID}}</dd>
-        <dt>Build date</dt><dd>{{.BuildDate}}</dd>
-        <dt>Uptime</dt><dd>{{.Uptime}}</dd>
-        <dt>Mode</dt><dd>{{.Mode}}</dd>
-        <dt>Timestamp</dt><dd>{{.Timestamp}}</dd>
+    <section class="section-card" aria-labelledby="health-service"><h2 id="health-service">{{t .Lang "info.health.service"}}</h2><dl>
+        <dt>{{t .Lang "info.health.status"}}</dt><dd>{{t .Lang (printf "info.health.states.%s" .HealthStatus)}}</dd>
+        <dt>{{t .Lang "info.health.version"}}</dt><dd>{{.Version}}</dd>
+        <dt>{{t .Lang "info.health.go_version"}}</dt><dd>{{.GoVersion}}</dd>
+        <dt>{{t .Lang "info.health.commit"}}</dt><dd>{{.CommitID}}</dd>
+        <dt>{{t .Lang "info.health.build_date"}}</dt><dd>{{.BuildDate}}</dd>
+        <dt>{{t .Lang "info.health.uptime"}}</dt><dd>{{.Uptime}}</dd>
+        <dt>{{t .Lang "info.health.mode"}}</dt><dd>{{.Mode}}</dd>
+        <dt>{{t .Lang "info.health.timestamp"}}</dt><dd>{{.Timestamp}}</dd>
     </dl></section>
-    <section class="section-card" aria-labelledby="health-features"><h2 id="health-features">Features</h2><dl>
-        <dt>Tor</dt><dd>{{.TorStatus}}{{if .TorRunning}} — <a href="http://{{.TorHostname}}">{{.TorHostname}}</a>{{end}}</dd>
-        <dt>I2P</dt><dd>{{.I2PStatus}}</dd>
-        <dt>GeoIP</dt><dd>{{if .GeoIPEnabled}}enabled{{else}}disabled{{end}}</dd>
+    <section class="section-card" aria-labelledby="health-features"><h2 id="health-features">{{t .Lang "info.health.features"}}</h2><dl>
+        <dt>Tor</dt><dd>{{t .Lang (printf "info.health.states.%s" .TorStatus)}}{{if .TorRunning}} — <a href="http://{{.TorHostname}}">{{.TorHostname}}</a>{{end}}</dd>
+        <dt>I2P</dt><dd>{{t .Lang (printf "info.health.states.%s" .I2PStatus)}}{{if .I2PEnabled}} ({{t .Lang (printf "info.health.states.%s" .I2PState)}}){{end}}{{if .I2PRunning}} — {{.I2PProvider}} <a href="http://{{.I2PHostname}}">{{.I2PHostname}}</a>{{end}}</dd>
+        <dt>GeoIP</dt><dd>{{if .GeoIPEnabled}}{{t .Lang "info.health.enabled"}}{{else}}{{t .Lang "info.health.disabled"}}{{end}}</dd>
     </dl></section>
-    <section class="section-card" aria-labelledby="health-checks"><h2 id="health-checks">Checks</h2><dl>
-        <dt>Database</dt><dd>{{.DatabaseStatus}}</dd>
-        <dt>Cache</dt><dd>{{.CacheStatus}}</dd>
-        <dt>Disk</dt><dd>{{.DiskStatus}}</dd>
-        <dt>Scheduler</dt><dd>{{.SchedulerStatus}}</dd>
+    <section class="section-card" aria-labelledby="health-checks"><h2 id="health-checks">{{t .Lang "info.health.checks"}}</h2><dl>
+        <dt>{{t .Lang "info.health.database"}}</dt><dd>{{t .Lang (printf "info.health.states.%s" .DatabaseStatus)}}</dd>
+        <dt>{{t .Lang "info.health.cache"}}</dt><dd>{{t .Lang (printf "info.health.states.%s" .CacheStatus)}}</dd>
+        <dt>{{t .Lang "info.health.disk"}}</dt><dd>{{t .Lang (printf "info.health.states.%s" .DiskStatus)}}</dd>
+        <dt>{{t .Lang "info.health.scheduler"}}</dt><dd>{{t .Lang (printf "info.health.states.%s" .SchedulerStatus)}}</dd>
     </dl></section>
-    <section class="section-card" aria-labelledby="health-statistics"><h2 id="health-statistics">Statistics</h2><dl>
-        <dt>Total requests</dt><dd>{{.RequestsTotal}}</dd>
-        <dt>Requests in last 24 hours</dt><dd>{{.Requests24h}}</dd>
-        <dt>Active connections</dt><dd>{{.ActiveConnections}}</dd>
-        <dt>Quotes loaded</dt><dd>{{.TotalQuotes}}</dd>
-        <dt>Service started</dt><dd>{{.StartedAt}}</dd>
+    <section class="section-card" aria-labelledby="health-statistics"><h2 id="health-statistics">{{t .Lang "info.health.statistics"}}</h2><dl>
+        <dt>{{t .Lang "info.health.total_requests"}}</dt><dd>{{.RequestsTotal}}</dd>
+        <dt>{{t .Lang "info.health.requests_24h"}}</dt><dd>{{.Requests24h}}</dd>
+        <dt>{{t .Lang "info.health.active_connections"}}</dt><dd>{{.ActiveConnections}}</dd>
+        <dt>{{t .Lang "info.health.quotes_loaded"}}</dt><dd>{{.TotalQuotes}}</dd>
+        <dt>{{t .Lang "info.health.service_started"}}</dt><dd>{{.StartedAt}}</dd>
     </dl></section>
     <section class="section-card" aria-labelledby="health-api"><h2 id="health-api">{{t .Lang "info.help.docs_heading"}}</h2><p><a href="/api/v1/server/healthz">{{t .Lang "info.help.openapi_json"}}</a></p></section>
 </article>
@@ -382,13 +383,13 @@
         <label for="quote-query">{{t .Lang "quotes_page.quote_text"}} <input id="quote-query" name="q" maxlength="256" value="{{.Query}}"></label>
         <label for="quote-anime">{{t .Lang "quotes_page.anime"}} <input id="quote-anime" name="anime" maxlength="256" value="{{.Anime}}"></label>
         <label for="quote-character">{{t .Lang "quotes_page.character"}} <input id="quote-character" name="character" maxlength="256" value="{{.Character}}"></label>
-        <button type="submit">{{t .Lang "quotes_page.search"}}</button>
+        <button class="btn btn-primary" type="submit">{{t .Lang "quotes_page.search"}}</button>
     </form>
     </section>
     <p>{{tf .Lang "quotes_page.matching" "count" (len .Quotes)}}</p>
     {{range .Quotes}}
-    <article class="section-card" id="quote-{{.ID}}">
-        <h2>{{.Anime}} — {{.Character}}</h2>
+    <article class="section-card" id="quote-{{.ID}}" aria-labelledby="quote-title-{{.ID}}">
+        <h2 id="quote-title-{{.ID}}">{{.Anime}} — {{.Character}}</h2>
         <blockquote>{{.Quote}}</blockquote>
     </article>
     {{else}}
@@ -402,20 +403,20 @@
     <header class="page-header"><h1 class="page-title">{{t .Lang "info.help.rest_reference"}}</h1><p class="page-lead">{{t .Lang "info.help.api_random"}}</p></header>
     <section class="section-card" aria-labelledby="swagger-openapi">
     <h2 id="swagger-openapi">OpenAPI</h2>
-    <p>Machine-readable <a href="/api/v1/server/swagger">OpenAPI 3.1 specification</a>.</p>
+    <p><a href="/api/v1/server/swagger">{{t .Lang "info.swagger.openapi_spec"}}</a></p>
     </section>
-    <section class="section-card" aria-labelledby="swagger-random"><h2 id="swagger-random">Get a random quote</h2>
+    <section class="section-card" aria-labelledby="swagger-random"><h2 id="swagger-random">{{t .Lang "info.swagger.random_quote"}}</h2>
     <pre><code>GET /api/v1/random</code></pre>
     </section>
-    <section class="section-card" aria-labelledby="swagger-search"><h2 id="swagger-search">Search quotes</h2>
-    <p>Optional case-insensitive <code>q</code>, <code>anime</code>, and <code>character</code> filters; values are limited to 256 characters.</p>
+    <section class="section-card" aria-labelledby="swagger-search"><h2 id="swagger-search">{{t .Lang "info.swagger.search_quotes"}}</h2>
+    <p>{{t .Lang "info.swagger.search_details"}}</p>
     <pre><code>GET /api/v1/quotes?q=believe&amp;anime=naruto&amp;character=naruto</code></pre>
     </section>
-    <section class="section-card" aria-labelledby="swagger-health"><h2 id="swagger-health">Health and statistics</h2>
+    <section class="section-card" aria-labelledby="swagger-health"><h2 id="swagger-health">{{t .Lang "info.swagger.health_statistics"}}</h2>
     <ul><li><code>GET /api/v1/server/healthz</code></li><li><code>GET /api/v1/stats</code></li></ul>
     </section>
     <section class="section-card" aria-labelledby="swagger-graphql"><h2 id="swagger-graphql">GraphQL</h2>
-    <p><a href="/server/docs/graphql">Open the GraphQL explorer</a>. The GraphQL API is read-only.</p>
+    <p><a href="/server/docs/graphql">{{t .Lang "info.swagger.graphql_link"}}</a>. {{t .Lang "info.swagger.graphql_read_only"}}</p>
     </section>
 </article>
 {{end}}
@@ -424,16 +425,16 @@
 <article class="container container-md">
     <header class="page-header"><h1 class="page-title">{{t .Lang "info.help.graphql_explorer"}}</h1><p class="page-lead">{{tf .Lang "info.help.api_response" "anime" "anime" "character" "character" "quote" "quote"}}</p></header>
     <section class="section-card" aria-labelledby="graphql-query">
-        <h2 id="graphql-query">Query</h2>
+        <h2 id="graphql-query">{{t .Lang "info.graphql.query"}}</h2>
     <form id="query-form" data-query-form method="get" action="/api/graphql">
-        <label for="query">GraphQL query</label>
+        <label for="query">{{t .Lang "info.graphql.query_label"}}</label>
         <textarea id="query" name="query" rows="8" cols="80">{ randomQuote { anime character quote } }</textarea>
-        <button type="submit">Run query</button>
+        <button type="submit">{{t .Lang "info.graphql.run_query"}}</button>
     </form>
         </section>
-        <section class="section-card" aria-labelledby="graphql-result"><h2 id="graphql-result">Result</h2>
+        <section class="section-card" aria-labelledby="graphql-result"><h2 id="graphql-result">{{t .Lang "info.graphql.result"}}</h2>
     <pre id="result" aria-live="polite"></pre>
-    <p>POST JSON to <code>/api/v1/server/graphql</code> or <code>/api/graphql</code>.</p>
+    <p>{{t .Lang "info.graphql.post_json"}}</p>
         </section>
 </article>
 {{end}}
@@ -475,8 +476,8 @@
             <button class="btn" type="button" popovertarget="preferences-reset">{{t .Lang "preferences.ui.reset"}}</button>
             <button class="btn btn-primary" type="submit">{{t .Lang "preferences.ui.save"}}</button>
         </div>
-        <div id="preferences-reset" class="preferences-reset-popover" popover>
-            <h2>{{t .Lang "preferences.ui.forget_title"}}</h2>
+        <div id="preferences-reset" class="preferences-reset-popover" popover role="dialog" aria-labelledby="preferences-reset-title">
+            <h2 id="preferences-reset-title">{{t .Lang "preferences.ui.forget_title"}}</h2>
             <p>{{t .Lang "preferences.ui.forget_description"}}</p>
             <button class="btn" type="button" popovertarget="preferences-reset" popovertargetaction="hide">{{t .Lang "preferences.ui.keep"}}</button>
             <button class="btn btn-danger" type="submit" name="action" value="reset">{{t .Lang "preferences.ui.erase_all"}}</button>
@@ -494,15 +495,15 @@
 {{define "preferences-sync-content"}}
 <article class="container container-md">
     <header class="page-header">
-        <nav class="breadcrumb" aria-label="Breadcrumb"><a href="/server/preferences">{{t .Lang "preferences.ui.back_preferences"}}</a></nav>
+        <nav class="breadcrumb" aria-label="{{t .Lang "a11y.breadcrumb"}}"><a href="/server/preferences">{{t .Lang "preferences.ui.back_preferences"}}</a></nav>
         <h1 class="page-title">{{t .Lang "preferences.sync.title"}}</h1>
         <p class="page-lead">{{t .Lang "preferences.sync.description"}}</p>
     </header>
     <section class="section-card" aria-labelledby="preferences-sync-export">
         <h2 id="preferences-sync-export">{{t .Lang "preferences.ui.export"}}</h2>
         <p>{{t .Lang "preferences.ui.export_description"}}</p>
-        <p><strong>{{t .Lang "preferences.ui.share_url"}}</strong><br><code id="preference-sync-url" class="selectable-value">{{.PreferenceURL}}</code> <button type="button" data-action="copy-text" data-copy-target="preference-sync-url">{{t .Lang "preferences.ui.copy_url"}}</button></p>
-        <p><strong>{{t .Lang "preferences.ui.share_code"}}</strong><br><code id="preference-sync-code" class="selectable-value">{{.PreferenceCode}}</code> <button type="button" data-action="copy-text" data-copy-target="preference-sync-code">{{t .Lang "preferences.ui.copy_code"}}</button></p>
+        <p><strong>{{t .Lang "preferences.ui.share_url"}}</strong><br><code id="preference-sync-url" class="selectable-value copy-value">{{.PreferenceURL}}</code> <button type="button" data-action="copy-text" data-copy-target="preference-sync-url">{{t .Lang "preferences.ui.copy_url"}}</button></p>
+        <p><strong>{{t .Lang "preferences.ui.share_code"}}</strong><br><code id="preference-sync-code" class="selectable-value copy-value">{{.PreferenceCode}}</code> <button type="button" data-action="copy-text" data-copy-target="preference-sync-code">{{t .Lang "preferences.ui.copy_code"}}</button></p>
     </section>
     <section class="section-card" aria-labelledby="preferences-sync-import-heading">
         <h2 id="preferences-sync-import-heading">{{t .Lang "preferences.ui.import"}}</h2>

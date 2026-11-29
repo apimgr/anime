@@ -27,13 +27,13 @@ owner_token_legacy: anime_owner_token_4mxwkxfqGg
 - Public JSON API responses with a consistent success envelope
 - Full web frontend (server-side Go templates, dark/light/auto theme, PWA, mobile-first)
 - Localized server and CLI interface for English (`en`), Spanish (`es`), French (`fr`), German (`de`), Italian (`it`), and Arabic (`ar`); English is the fallback and Arabic uses right-to-left layout
-- Server pages: `/server/about`, `/server/help`, `/server/healthz`, `/server/privacy`, `/server/terms`, `/server/dpo`
+- Server pages: `/server/about`, `/server/help`, `/server/healthz`, `/server/contact`, `/server/security`, `/server/security/policy`, `/server/security/thanks`, `/server/privacy`, `/server/terms`, `/server/dpo`, `/server/preferences`, `/server/preferences/tokens`, `/server/preferences/sync`
 - Server security reporting pages, contact reporting, token management, and MCP connection help required by the API baseline
 - Informational JSON counterparts at `/api/{api_version}/server/{about,help,privacy,terms,dpo}`
 - CLI client (`anime-cli`) for fetching quotes from the terminal
 - OpenAPI/Swagger documentation at `/server/docs/swagger` and machine-readable OpenAPI JSON at `/api/{api_version}/server/swagger` (`/api/swagger` alias)
 - GraphQL explorer at `/server/docs/graphql` and read-only GraphQL queries at `/api/{api_version}/server/graphql` (`/api/graphql` alias)
-- CLI client commands for random quote retrieval, listing, and text search; the server URL is explicit because no official site is configured
+- CLI client commands for random quote retrieval, listing, text search, and server health checks; the server URL is explicit because no official site is configured
 
 **Non-goals:**
 - No human user accounts, profiles, registration, or login. Anonymous owner tokens are still required by the API baseline for MCP access and token management.
@@ -117,6 +117,9 @@ Public quote and informational data routes are read-only. Owner-token issuance a
 | GET | `/api/v1/server/security` | None | Return private vulnerability-reporting details, current expiry, and policy and acknowledgments URLs. |
 | GET | `/api/v1/server/security/policy` | None | Return the disclosure policy as Markdown. |
 | GET | `/api/v1/server/security/thanks` | None | Return credited researchers; empty until disclosures are recorded. |
+| GET, POST | `/api/v1/server/contact` | None | Describe the public contact/report form and accept its review-confirmation flow. |
+| POST | `/api/v1/server/reports/{name}` | None | Accept bounded browser CSP/NEL reports for `csp`, `nel`, or `default`, rate-limited per client IP; never return submitted report fields. |
+| GET | `/api/v1/server/auth/check` | Operator or owner Bearer | Validate a Bearer credential without returning or logging the token. |
 | GET | `/api/v1/server/healthz` | None | Return service health and public build/status information directly; HTTP 503 indicates unhealthy status. |
 | GET, POST | `/api/v1/server/preferences` | None | Read or update browser-local `theme` (`dark`, `light`, `auto`) and `lang` (`en`, `es`, `fr`, `de`, `it`, `ar`) cookie values. Unknown or invalid preferences are reported as ignored. |
 | GET | `/api/v1/server/preferences/tokens` | None or owner Bearer | Return the token page/list; token values are never returned by the list API. |
@@ -142,4 +145,4 @@ Public quote and informational data routes are read-only. Owner-token issuance a
 | GET | `/api/autodiscover` | None | Return metadata and checksums for operator-provisioned local CLI release assets. |
 | GET | `/api/v1/cli/binaries/{file}` | None | Serve a supported CLI release artifact from the configured local asset directory; downloads are checksum-verified by the client. |
 
-The browser pages are `/`, `/quotes`, `/server/about`, `/server/help`, `/server/help/mcp`, `/server/healthz`, `/server/preferences`, `/server/preferences/sync`, `/server/privacy`, `/server/terms`, `/server/dpo`, `/server/security`, `/server/security/policy`, `/server/security/thanks`, `/server/docs/swagger`, and `/server/docs/graphql`. `/server/preferences/sync` exports preferences; `/server/preferences/sync/import` is an action route that applies valid values and redirects. `/server` redirects to `/server/about`. Static/PWA routes are `/static/*`, `/robots.txt`, `/security.txt`, `/.well-known/security.txt`, `/manifest.json`, and `/sw.js`.
+The browser pages are `/`, `/quotes`, `/server/about`, `/server/help`, `/server/help/mcp`, `/server/healthz`, `/server/contact`, `/server/security`, `/server/security/policy`, `/server/security/thanks`, `/server/security/report/{tracking_id}`, `/server/preferences`, `/server/preferences/tokens`, `/server/preferences/sync`, `/server/privacy`, `/server/terms`, `/server/dpo`, `/server/docs/swagger`, and `/server/docs/graphql`. `/healthz` is an optional direct alias to the same health handler when `server.healthz.root.enabled` is true. `/server/preferences/sync` exports preferences; `/server/preferences/sync/import` is an action route that applies valid values and redirects. `/server` redirects to `/server/about`. Static/PWA routes are `/static/*`, `/robots.txt`, `/security.txt`, `/.well-known/security.txt`, `/manifest.json`, and `/sw.js`.

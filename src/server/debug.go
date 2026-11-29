@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/apimgr/anime/src/database"
+	"github.com/apimgr/anime/src/logging"
 	"github.com/gorilla/mux"
 )
 
@@ -23,6 +24,16 @@ func (s *Server) operatorAuthMiddleware(next http.Handler) http.Handler {
 		valid := subtle.ConstantTimeCompare(configuredHash[:], providedHash[:])
 		valid &= subtle.ConstantTimeEq(int32(len(s.cfg.Server.Token)), int32(len(provided)))
 		if s.cfg.Server.Token == "" || valid != 1 {
+			if identity, owner := s.resolveOwnerToken(r.Context(), provided); owner {
+				_ = logging.RecordAudit(logging.AuditRecord{Event: "operator.authorization_denied", Category: "authentication", Severity: "warn", Actor: logging.AuditActor{Type: "owner", ID: identity.OwnerID, IP: resolvedClientIP(r)}, Target: map[string]any{"type": "debug_endpoint", "id": r.URL.Path}, Details: map[string]any{"reason": "owner_token_lacks_operator_scope"}, Result: "failure", Source: "api", UserAgent: r.UserAgent()})
+				writeProblem(w, http.StatusForbidden, "Insufficient permissions")
+				return
+			}
+			source := "web"
+			if strings.HasPrefix(r.URL.Path, "/api/") {
+				source = "api"
+			}
+			_ = logging.RecordAudit(logging.AuditRecord{Event: "operator.authentication_failed", Category: "authentication", Severity: "warn", Actor: logging.AuditActor{Type: "anonymous", IP: resolvedClientIP(r)}, Target: map[string]any{"type": "debug_endpoint", "id": r.URL.Path}, Details: map[string]any{"reason": "invalid_or_missing_operator_token"}, Result: "failure", Source: source, UserAgent: r.UserAgent()})
 			time.Sleep(100 * time.Millisecond)
 			writeProblem(w, http.StatusUnauthorized, "Invalid credentials")
 			return
@@ -43,7 +54,12 @@ func (s *Server) debugMux() *http.ServeMux {
 	mux.HandleFunc("/debug/scheduler", s.handleDebugScheduler)
 	mux.HandleFunc("/debug/memory", s.handleDebugMemory)
 	mux.HandleFunc("/debug/goroutines", s.handleDebugGoroutines)
+	mux.HandleFunc("/debug/error500", s.handleDebugError500)
 	return mux
+}
+
+func (s *Server) handleDebugError500(w http.ResponseWriter, r *http.Request) {
+	s.renderStatusError(w, r, http.StatusInternalServerError)
 }
 
 func (s *Server) handleDebugConfig(w http.ResponseWriter, _ *http.Request) {
@@ -199,5 +215,5 @@ func extractAuthToken(r *http.Request) string {
 			return value
 		}
 	}
-	return strings.TrimSpace(r.URL.Query().Get("token"))
+	return ""
 }

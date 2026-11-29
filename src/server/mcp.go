@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/apimgr/anime/src/common/i18n"
+	"github.com/apimgr/anime/src/logging"
 )
 
 const mcpProtocolVersion = "2026-07-28"
@@ -63,8 +64,8 @@ func isMCPSource(r *http.Request) bool {
 	return value
 }
 
-func mcpToolRegistry() []mcpTool {
-	document := openAPIDocument()
+func mcpToolRegistry(languages ...string) []mcpTool {
+	document := openAPIDocument(languages...)
 	paths, ok := document["paths"].(map[string]interface{})
 	if !ok {
 		return nil
@@ -166,10 +167,12 @@ func mcpToolRegistry() []mcpTool {
 func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	if !s.validMCPOrigin(r) {
+		_ = logging.RecordAudit(logging.AuditRecord{Event: "mcp.origin_rejected", Category: "security", Severity: "warn", Actor: logging.AuditActor{Type: "anonymous", IP: resolvedClientIP(r)}, Details: map[string]any{"reason": "origin_not_allowed"}, Result: "failure", Source: "mcp", UserAgent: r.UserAgent()})
 		writeProblem(w, http.StatusForbidden, "origin is not allowed")
 		return
 	}
 	if _, ok := s.mcpOwnerIdentity(r); !ok {
+		_ = logging.RecordAudit(logging.AuditRecord{Event: "mcp.authentication_failed", Category: "authentication", Severity: "warn", Actor: logging.AuditActor{Type: "anonymous", IP: resolvedClientIP(r)}, Details: map[string]any{"reason": "invalid_or_revoked_token"}, Result: "failure", Source: "mcp", UserAgent: r.UserAgent()})
 		s.writeMCPUnauthorized(w)
 		return
 	}
@@ -233,7 +236,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	case "ping":
 		result = map[string]interface{}{}
 	case "tools/list":
-		result = map[string]interface{}{"tools": mcpToolRegistry()}
+		result = map[string]interface{}{"tools": mcpToolRegistry(s.resolvedLanguage(r))}
 	case "tools/call":
 		var params struct {
 			Name      string                 `json:"name"`
@@ -243,7 +246,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 			s.writeMCPError(w, request.ID, -32602, "invalid tool arguments", http.StatusOK)
 			return
 		}
-		tool, ok := findMCPTool(params.Name)
+		tool, ok := findMCPTool(params.Name, s.resolvedLanguage(r))
 		if !ok {
 			s.writeMCPError(w, request.ID, -32602, "unknown tool", http.StatusOK)
 			return
@@ -256,8 +259,8 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	s.writeMCPResult(w, request.ID, result)
 }
 
-func findMCPTool(name string) (mcpTool, bool) {
-	for _, tool := range mcpToolRegistry() {
+func findMCPTool(name string, languages ...string) (mcpTool, bool) {
+	for _, tool := range mcpToolRegistry(languages...) {
 		if tool.Name == name {
 			return tool, true
 		}
@@ -434,7 +437,7 @@ func (s *Server) mcpHelpData(r *http.Request) map[string]interface{} {
 		{ID: "limits", Title: translate("section_limits"), Content: translateFormat("limits", map[string]string{"version": mcpProtocolVersion})},
 		{ID: "troubleshooting", Title: translate("section_troubleshooting"), Content: translate("troubleshooting")},
 	}
-	tools := mcpToolRegistry()
+	tools := mcpToolRegistry(language)
 	project := translate("project_content")
 	statuses := []map[string]string{
 		{"Code": "400", "Meaning": translate("status_400_meaning"), "Fix": translateFormat("status_400_fix", map[string]string{"version": mcpProtocolVersion})},
@@ -454,7 +457,7 @@ func (s *Server) handleMCPHelpPage(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleMCPHelpJSON(w http.ResponseWriter, r *http.Request) {
 	origin := requestOrigin(r)
 	language := s.resolvedLanguage(r)
-	tools := mcpToolRegistry()
+	tools := mcpToolRegistry(language)
 	entries := make([]map[string]string, 0, len(tools))
 	for _, tool := range tools {
 		entries = append(entries, map[string]string{"name": tool.Name, "description": tool.Description})

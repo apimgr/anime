@@ -132,6 +132,10 @@ func appendPlainValue(output *strings.Builder, value interface{}, depth int, pre
 			appendPlainValue(output, typed[key], depth+1, indent+key+": ")
 		}
 	case []interface{}:
+		if len(typed) == 0 {
+			_, _ = fmt.Fprintln(output, prefix+"[]")
+			return
+		}
 		for _, item := range typed {
 			appendPlainValue(output, item, depth+1, indent+"- ")
 		}

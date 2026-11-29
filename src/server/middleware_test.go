@@ -1,9 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -25,6 +27,7 @@ func TestSecurityHeadersMiddleware(t *testing.T) {
 	tests := map[string]string{
 		"X-Frame-Options":        "DENY",
 		"X-Content-Type-Options": "nosniff",
+		"X-Build":                assetStamp(),
 	}
 	for header, want := range tests {
 		if got := rec.Header().Get(header); got != want {
@@ -161,7 +164,10 @@ func TestRecoverMiddleware(t *testing.T) {
 }
 
 func TestLoggingMiddleware(t *testing.T) {
-	handler := loggingMiddleware(okHandler())
+	s := newTestServer(t)
+	var accessLog bytes.Buffer
+	s.SetAccessLogger(&accessLog, "json")
+	handler := s.loggingMiddleware(okHandler())
 
 	req := httptest.NewRequest("GET", "/", nil)
 	rec := httptest.NewRecorder()
@@ -169,6 +175,31 @@ func TestLoggingMiddleware(t *testing.T) {
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200, got %d", rec.Code)
+	}
+	for _, expected := range []string{`"status":200`, `"size":2`, `"method":"GET"`} {
+		if !strings.Contains(accessLog.String(), expected) {
+			t.Errorf("access log %q missing %q", accessLog.String(), expected)
+		}
+	}
+}
+
+func TestLoggingMiddlewareSuppressesOnlySuccessfulHealthChecks(t *testing.T) {
+	s := newTestServer(t)
+	var accessLog bytes.Buffer
+	s.SetAccessLogger(&accessLog, "json")
+	handler := s.loggingMiddleware(okHandler())
+	request := httptest.NewRequest(http.MethodGet, "/server/healthz", nil)
+	handler.ServeHTTP(httptest.NewRecorder(), request)
+	if accessLog.Len() != 0 {
+		t.Fatalf("successful health check was logged: %q", accessLog.String())
+	}
+	failure := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	})
+	request = httptest.NewRequest(http.MethodGet, "/server/healthz", nil)
+	s.loggingMiddleware(failure).ServeHTTP(httptest.NewRecorder(), request)
+	if !strings.Contains(accessLog.String(), `"status":503`) {
+		t.Fatalf("failed health check was not logged: %q", accessLog.String())
 	}
 }
 

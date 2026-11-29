@@ -19,6 +19,7 @@
 | `/llms.txt`, `/.well-known/llms.txt` | API, MCP, and capability information for AI clients |
 | `/.well-known/security.txt` | RFC 9116 security contacts, policy, expiry, and optional encryption key |
 | `/.well-known/pgp-key.asc` | Public security-report encryption key when configured |
+| `/.well-known/acme-challenge/{token}` | Let's Encrypt HTTP-01 challenge response while that challenge is active |
 | `/manifest.json`, `/sw.js` | PWA manifest and service worker |
 
 The service worker caches versioned static assets and only public HTML
@@ -31,8 +32,28 @@ iOS, the button explains how to add it from the browser's share menu.
 
 The canonical security file is `/.well-known/security.txt`; `/security.txt` is not served. Discovery URLs are generated for the request origin. Sitemap and feed URLs are absolute. The feeds are valid with no entries when the project has no time-stamped public quote records.
 
+Unknown `/.well-known/*` entries return `404`. There is no OAuth/OIDC provider metadata, WebFinger, Android App Links, Apple app association, or MTA-STS endpoint enabled by this project.
+
 ## External services
 
 No identity provider, payment service, or runtime quote source is enabled. Quotes are embedded in the server binary. The explicit server update command uses GitHub Releases. CLI discovery and downloads use assets provisioned by the operator (or image/package build) in `{data_dir}/cli` by default; the server does not fetch CLI releases. Normal quote and health requests do not call GitHub.
 
 The application starts Tor when its binary is available, and starts I2P according to `server.i2p.enabled` (enabled by default in container mode). Their addresses and health appear on `/server/help` after publication. Tor and I2P are managed by the application; there is no `ENABLE_TOR` toggle.
+
+## Webhook notifications
+
+The `admin`, `security`, `abuse`, and `general` contact roles accept named
+webhook transports: Telegram, Discord, Slack, Mattermost, Pushover, Gotify,
+and generic HTTPS endpoints. Configure them under
+`server.contact.{role}.webhooks` in `yaml.d/contact.yml`. On startup, webhook
+URLs and their generated 32-byte signing keys are moved to `secrets.yml` with
+mode `0600`; use the sibling `{transport}_secret` value to configure the
+receiving side.
+
+Outbound requests carry `X-Webhook-Signature` (HMAC-SHA256 of the request
+body), `X-Webhook-Timestamp`, `X-Webhook-Id`, and `X-Webhook-Event`. Webhook
+payloads contain summaries only; they never contain a contact's submitted
+name, email address, message, or security-report body. Security report copies
+include the tracking ID and the CLI command for retrieving the encrypted
+notification. See [Configuration](configuration.md#complete-server-settings-index)
+for the configuration index and [Security](security.md) for the reporting flow.

@@ -12,7 +12,7 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -buildvcs=false -trim
     CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -buildvcs=false -trimpath -ldflags "-s -w -X 'main.Version=${VERSION}' -X 'main.CommitID=${COMMIT_ID}' -X 'main.BuildEpoch=${BUILD_EPOCH}'" -o /build/anime-cli ./src/client
 
 FROM alpine:latest
-RUN apk add --no-cache git curl bash tini tor
+RUN apk add --no-cache git curl bash tini tor i2pd tzdata ca-certificates
 COPY --from=builder /build/anime /usr/local/bin/anime
 COPY --from=builder /build/anime-cli /usr/local/bin/anime-cli
 COPY docker/rootfs/ /

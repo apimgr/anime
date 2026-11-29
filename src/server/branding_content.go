@@ -149,7 +149,7 @@ func (s *Server) brandingVariable(r *http.Request, name string) string {
 		}
 		return BuildDate
 	case "onion_address":
-		_, running, _, host := torHealth()
+		_, running, _, host, _ := s.overlayHealth()
 		if running && host != "" {
 			return host
 		}

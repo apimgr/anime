@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/ProtonMail/go-crypto/openpgp/armor"
+	"github.com/apimgr/anime/src/common/i18n"
 	"github.com/gorilla/mux"
 )
 
@@ -128,7 +129,7 @@ func (s *Server) saveSecurityReport(r *http.Request, values map[string]string) (
 	if err != nil {
 		return "", "", nil, err
 	}
-	contact, err := json.Marshal(map[string]string{"email": values["email"], "researcher_gpg": values["researcher_gpg"]})
+	contact, err := json.Marshal(map[string]string{"email": values["email"], "researcher_gpg": values["researcher_gpg"], "language": values["language"]})
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -167,59 +168,88 @@ func nullableStringValue(value string) interface{} {
 	return value
 }
 
-func (s *Server) sendSecurityReportMessages(r *http.Request, trackingID, token string, values map[string]string, encryptedBody []byte) {
-	statusURL := requestOrigin(r) + "/server/security/report/" + trackingID + "?token=" + token
-	securityRecipient := s.contactRecipient("security")
-	maintainerBody := "This vulnerability report is encrypted. The attached text block contains the encrypted report body.\n\n" + string(encryptedBody)
-	if string(encryptedBody) == "" {
-		maintainerBody = "The encrypted vulnerability report is attached below.\n\n"
-	}
-	publicKey, publicErr := s.securityPublicKey()
-	if publicErr == nil {
-		signer, signerErr := currentSecuritySignerFromServer(s)
-		if signerErr != nil {
-			log.Printf("security.report_notification_failed tracking_id=%s reason=signing_key_unavailable", trackingID)
-			return
-		}
-		signedEncrypted, err := EncryptToSecurityPGP(publicKey, []byte(maintainerBody), signer)
-		if err != nil {
-			log.Printf("security.report_notification_failed tracking_id=%s reason=encryption_failed", trackingID)
-			return
-		}
-		maintainerBody = string(signedEncrypted)
+func (s *Server) sendSecurityReportMessages(r *http.Request, trackingID, token string, values map[string]string, encryptedBody []byte) bool {
+	notified := false
+	if contactPrivateNetwork(r) {
+		log.Printf("WARN notification.webhook_skipped network=overlay event=security.report_received")
 	} else {
-		maintainerBody = "No project PGP key is configured. The report body is encrypted with AES-256-GCM at rest; the following block is not an email attachment and requires the operator encryption key to decrypt.\n\n" + maintainerBody
-		if signature, err := s.signSecurityNotice([]byte(maintainerBody)); err == nil {
-			maintainerBody += "\n\nOpenPGP signature:\n" + string(signature)
+		notified = s.sendSecurityWebhookSummary(trackingID, values["severity"], values["component"]) == nil
+	}
+	defaultLanguage := s.cfg.Server.I18n.DefaultLanguage
+	requestLanguage := s.resolvedLanguage(r)
+	statusURL := requestOrigin(r) + "/server/security/report/" + trackingID + "?token=" + token
+	securityRecipient := strings.TrimSpace(s.cfg.Server.Contact.Security.Email)
+	adminSubject := i18n.Translate(defaultLanguage, "email.security.admin_subject")
+	if securityRecipient == "" {
+		securityRecipient = strings.TrimSpace(s.cfg.Server.Contact.Admin.Email)
+		if securityRecipient != "" {
+			summary := "A security report is stored encrypted. Retrieve its encrypted notification with: anime --maintenance security export " + trackingID
+			if err := s.sendSMTPMessage(strings.TrimSpace(s.cfg.Server.Notifications.Email.SMTP.Host), s.cfg.Server.Notifications.Email.SMTP.Port, s.cfg.Server.Notifications.Email, securityRecipient, resolvedRequestHost(r), "", "", adminSubject, summary); err != nil {
+				log.Printf("security.report_notification_failed tracking_id=%s severity=%s", trackingID, values["severity"])
+			} else {
+				notified = true
+			}
+		}
+	} else {
+		maintainerBody := i18n.Translate(defaultLanguage, "email.security.admin_encrypted_intro") + "\n\n" + string(encryptedBody)
+		if len(encryptedBody) == 0 {
+			maintainerBody = i18n.Translate(defaultLanguage, "email.security.admin_encrypted_empty") + "\n\n"
+		}
+		ready := true
+		publicKey, publicErr := s.securityPublicKey()
+		if publicErr == nil {
+			signer, signerErr := currentSecuritySignerFromServer(s)
+			if signerErr != nil {
+				log.Printf("security.report_notification_failed tracking_id=%s reason=signing_key_unavailable", trackingID)
+				ready = false
+			} else if signedEncrypted, err := EncryptToSecurityPGP(publicKey, []byte(maintainerBody), signer); err != nil {
+				log.Printf("security.report_notification_failed tracking_id=%s reason=encryption_failed", trackingID)
+				ready = false
+			} else {
+				maintainerBody = string(signedEncrypted)
+			}
+		} else {
+			maintainerBody = i18n.Translate(defaultLanguage, "email.security.admin_no_pgp") + "\n\n" + maintainerBody
+			if signature, err := s.signSecurityNotice([]byte(maintainerBody)); err == nil {
+				maintainerBody += "\n\n" + i18n.Translate(defaultLanguage, "email.security.signature_label") + ":\n" + string(signature)
+			}
+		}
+		if ready {
+			if err := s.sendSMTPMessage(strings.TrimSpace(s.cfg.Server.Notifications.Email.SMTP.Host), s.cfg.Server.Notifications.Email.SMTP.Port, s.cfg.Server.Notifications.Email, securityRecipient, resolvedRequestHost(r), "", "", adminSubject, maintainerBody); err != nil {
+				log.Printf("security.report_notification_failed tracking_id=%s severity=%s", trackingID, values["severity"])
+			} else {
+				notified = true
+			}
+		} else {
+			log.Printf("security.report_notification_failed tracking_id=%s severity=%s", trackingID, values["severity"])
 		}
 	}
-	if err := s.sendSMTPMessage(strings.TrimSpace(s.cfg.Server.Notifications.Email.SMTP.Host), s.cfg.Server.Notifications.Email.SMTP.Port, s.cfg.Server.Notifications.Email, securityRecipient, resolvedRequestHost(r), "", values["email"], "Encrypted vulnerability report received", maintainerBody); err != nil {
-		log.Printf("security.report_notification_failed tracking_id=%s severity=%s component=%q", trackingID, values["severity"], values["component"])
-	}
-	ackBody := "Your security report was received. Tracking ID: " + trackingID + "\nStatus: " + statusURL
+	ackBody := i18n.TranslateFormat(requestLanguage, "email.security.ack_body", map[string]string{"id": trackingID, "url": statusURL})
 	if researcherKey := strings.TrimSpace(values["researcher_gpg"]); researcherKey != "" {
 		publicKey, err := FetchResearcherPGPKey(researcherKey)
 		if err != nil {
 			log.Printf("security.report_acknowledgment_skipped tracking_id=%s", trackingID)
-			return
+			return notified
 		}
 		signer, signerErr := currentSecuritySignerFromServer(s)
 		if signerErr != nil {
 			log.Printf("security.report_acknowledgment_skipped tracking_id=%s", trackingID)
-			return
+			return notified
 		}
 		ackBodyBytes, err := EncryptToSecurityPGP(publicKey, []byte(ackBody), signer)
 		if err != nil {
 			log.Printf("security.report_acknowledgment_skipped tracking_id=%s", trackingID)
-			return
+			return notified
 		}
 		ackBody = string(ackBodyBytes)
 	} else if signature, err := s.signSecurityNotice([]byte(ackBody)); err == nil {
-		ackBody += "\n\nOpenPGP signature:\n" + string(signature)
+		ackBody += "\n\n" + i18n.Translate(requestLanguage, "email.security.signature_label") + ":\n" + string(signature)
 	}
-	if err := s.sendSMTPMessage(strings.TrimSpace(s.cfg.Server.Notifications.Email.SMTP.Host), s.cfg.Server.Notifications.Email.SMTP.Port, s.cfg.Server.Notifications.Email, values["email"], resolvedRequestHost(r), "", "", "Security report received", ackBody); err != nil {
+	ackSubject := i18n.Translate(requestLanguage, "email.security.ack_subject")
+	if err := s.sendSMTPMessage(strings.TrimSpace(s.cfg.Server.Notifications.Email.SMTP.Host), s.cfg.Server.Notifications.Email.SMTP.Port, s.cfg.Server.Notifications.Email, values["email"], resolvedRequestHost(r), "", "", ackSubject, ackBody); err != nil {
 		log.Printf("security.report_acknowledgment_skipped tracking_id=%s", trackingID)
 	}
+	return notified
 }
 
 func (s *Server) handleSecurityReportPage(w http.ResponseWriter, r *http.Request) {

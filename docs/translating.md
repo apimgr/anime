@@ -26,6 +26,26 @@ Catalogs live at `src/common/i18n/locales/{language}.json` and are embedded in t
 5. Update tests and user-facing documentation when the supported set or behavior changes.
 6. Use AI translations for every supported locale and welcome human corrections through the normal contribution flow. Native-speaker review is welcome but is not a merge requirement; preserve the established terminology, context, accessibility meaning, and legal meaning when correcting text.
 
+## Translation requirements
+
+| Topic | Requirement |
+|---|---|
+| Source and coverage | `en.json` is the source catalog. Every supported locale contains the complete key set; missing values fall back to English, and a missing English key fails validation. |
+| File format | Use UTF-8 JSON with the English structure and key order, two-space indentation, no comments, and no trailing commas. Translate values only; never rename keys. |
+| Placeholders | Preserve every `{name}` exactly, including its braces and spelling. Placeholders may move to fit the target-language sentence. Plural placeholders must match across categories; `{count}` may be optional where the plural rules permit it. |
+| Plurals | Include the CLDR categories required for the locale (`zero`, `one`, `two`, `few`, `many`, and `other` as applicable). Check the language's CLDR rules rather than copying English plural behavior. |
+| Complete wording | Each value is a complete phrase or sentence. Do not join translated fragments; report an English fragment that cannot be translated independently. |
+| Register and terminology | Use one consistent, neutral register per language. Follow the project glossary for recurring terms and preserve accessibility and legal meaning. |
+| Untranslated values | Keep product and brand names, protocol and technology names, code, file names, configuration keys, URLs, and literal user-entered values such as `dark` and `auto` unchanged. Keep required attribution wording unchanged. The last-resort error page and the service worker's initial English offline fallback remain fixed English; the fallback is replaced after the first translated page load. |
+| Typography and formatting | Follow the language's punctuation and quotation rules. Locale-aware dates, numbers, and separators come from `golang.org/x/text`, not hand-built translation text. |
+| Machine and human translation | AI may provide natural translations when it can translate the language reliably; it should not guess for low-resource languages, which wait for a human contribution. Human corrections are welcome at any time and take precedence over machine wording. |
+| Layout review | Review translated pages at 320, 768, and 1280 pixels for clipping, wrapping, and overflow. Check RTL layouts mirrored. Native-speaker review is welcome but not a merge gate. |
+| Script coverage | If the system font stack may not cover a language's writing system, add a suitable font-stack entry and confirm long text without spaces wraps using `overflow-wrap: anywhere`. |
+| Keeping locales current | Update all locale catalogs in the same change as English key additions or edits. Remove obsolete keys from every locale; no marker is needed for machine-translated text. |
+| Credits | A translator may add their preferred name or handle to that locale's `meta.translators`. At merge, update these credits and the README language count. Never assign credit without the contributor's preference. |
+
+When submitting a new language, also add its registry entry, direction, plural categories, and project documentation row in the same change. The supported-language count in the README and this page must match the complete locale-file count.
+
 ## Product glossary
 
 Use these terms consistently across the interface, CLI, email, and documentation. Translate the concept for each locale; keep route names, API fields, and configuration keys unchanged. Preserve `token`, product names, protocol names, and other terms that AI.md marks as untranslated.

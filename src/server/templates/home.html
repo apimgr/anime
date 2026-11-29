@@ -44,80 +44,30 @@
 </section>
 
 <!-- Stats Section -->
-<section class="section-card admin-section" aria-labelledby="home-statistics-heading">
+<section class="section-card" aria-labelledby="home-statistics-heading">
     <h2 id="home-statistics-heading">{{t .Lang "home.statistics"}}</h2>
-    <div class="stats-grid">
-        <div class="card stats-card">
-            <div class="stats-value">{{.TotalQuotes}}</div>
-            <div class="stats-label">{{t .Lang "home.total_quotes"}}</div>
-        </div>
-        <div class="card stats-card">
-            <div class="stats-value">∞</div>
-            <div class="stats-label">{{t .Lang "home.inspiration"}}</div>
-        </div>
-        <div class="card stats-card">
-            <div class="stats-value">100%</div>
-            <div class="stats-label">{{t .Lang "home.free_open"}}</div>
-        </div>
-    </div>
+    <dl class="hub-list">
+        <div><dt class="hub-title">{{t .Lang "home.total_quotes"}}</dt><dd class="hub-desc">{{.TotalQuotes}}</dd></div>
+        <div><dt class="hub-title">{{t .Lang "home.inspiration"}}</dt><dd class="hub-desc">∞</dd></div>
+        <div><dt class="hub-title">{{t .Lang "home.free_open"}}</dt><dd class="hub-desc">100%</dd></div>
+    </dl>
 </section>
 
 <!-- Features Section -->
-<section class="section-card admin-section" aria-labelledby="home-features-heading">
+<section class="section-card" aria-labelledby="home-features-heading">
     <h2 id="home-features-heading">{{t .Lang "home.features"}}</h2>
-    <div class="features-grid">
-        <div class="card">
-            <div class="card-header">
-                <h2 class="card-title">🎲 {{t .Lang "home.random_quotes"}}</h2>
-            </div>
-            <div class="card-body">
-                <p>{{t .Lang "home.random_quotes_description"}}</p>
-            </div>
-            <div class="card-footer">
-                <code>GET /api/v1/random</code>
-            </div>
-        </div>
-
-        <div class="card">
-            <div class="card-header">
-                <h2 class="card-title">📚 {{t .Lang "home.all_quotes"}}</h2>
-            </div>
-            <div class="card-body">
-                <p>{{t .Lang "home.all_quotes_description"}}</p>
-            </div>
-            <div class="card-footer">
-                <code>GET /api/v1/quotes</code>
-            </div>
-        </div>
-
-        <div class="card">
-            <div class="card-header">
-                <h2 class="card-title">❤️ {{t .Lang "home.health_check"}}</h2>
-            </div>
-            <div class="card-body">
-                <p>{{t .Lang "home.health_check_description"}}</p>
-            </div>
-            <div class="card-footer">
-                <code>GET /api/v1/server/healthz</code>
-            </div>
-        </div>
-
-        <div class="card">
-            <div class="card-header"><h2 class="card-title">🔓 {{t .Lang "home.public_read_only"}}</h2></div>
-            <div class="card-body"><p>{{t .Lang "home.public_read_only_description"}}</p></div>
-            <div class="card-footer"><span class="badge badge-success">{{t .Lang "home.open_source"}}</span></div>
-        </div>
-    </div>
+    <ul class="hub-list">
+        <li><span class="hub-title">🎲 {{t .Lang "home.random_quotes"}}</span><p class="hub-desc">{{t .Lang "home.random_quotes_description"}}</p><code>GET /api/v1/random</code></li>
+        <li><span class="hub-title">📚 {{t .Lang "home.all_quotes"}}</span><p class="hub-desc">{{t .Lang "home.all_quotes_description"}}</p><code>GET /api/v1/quotes</code></li>
+        <li><span class="hub-title">❤️ {{t .Lang "home.health_check"}}</span><p class="hub-desc">{{t .Lang "home.health_check_description"}}</p><code>GET /api/v1/server/healthz</code></li>
+        <li><span class="hub-title">🔓 {{t .Lang "home.public_read_only"}}</span><p class="hub-desc">{{t .Lang "home.public_read_only_description"}}</p><span>{{t .Lang "home.open_source"}}</span></li>
+    </ul>
 </section>
 
 <!-- API Usage Examples -->
-<section class="section-card admin-section" aria-labelledby="home-quick-start-heading">
+<section class="section-card" aria-labelledby="home-quick-start-heading">
     <h2 id="home-quick-start-heading">{{t .Lang "home.quick_start"}}</h2>
-    <div class="card">
-        <div class="card-header">
-            <h3 class="card-title">{{t .Lang "home.api_examples"}}</h3>
-        </div>
-        <div class="card-body">
+        <h3>{{t .Lang "home.api_examples"}}</h3>
             <h4 class="quick-start-heading">{{t .Lang "home.example_random"}}</h4>
             <pre><code>curl http://{{.ServerURL}}/api/v1/random</code></pre>
 
@@ -133,8 +83,6 @@
   "character": "Naruto Uzumaki",
   "quote": "I'm not gonna run away, I never go back on my word! That's my nindo: my ninja way!"
 }</code></pre>
-        </div>
-    </div>
 </section>
 
 </article>

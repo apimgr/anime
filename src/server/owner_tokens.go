@@ -11,20 +11,23 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
+
+	"github.com/apimgr/anime/src/logging"
 )
 
 const ownerTokenCookieName = "anime_owner_token_qmzrjvka"
-const legacyOwnerTokenCookieName = "anime_owner_token_4mxwkxfqGg"
+const ownerTokenLegacyCookieName = "anime_owner_token_4mxwkxfqGg"
+const ownerTokenLegacyMigrationStartedKey = "owner_token.legacy_migration_started_at"
+const ownerTokenViewCookieLifetime = time.Minute
 
 type ownerTokenIdentity struct {
 	OwnerID string
@@ -37,6 +40,7 @@ type ownerTokenListItem struct {
 	ID              int64         `json:"id"`
 	Name            string        `json:"name,omitempty"`
 	Prefix          string        `json:"prefix"`
+	Last4           string        `json:"last4"`
 	Masked          string        `json:"-"`
 	CreatedAt       int64         `json:"created_at"`
 	LastUsed        sql.NullInt64 `json:"-"`
@@ -51,15 +55,12 @@ type ownerTokenListItem struct {
 	RevealedToken   string        `json:"-"`
 }
 
-type ownerTokenRateState struct {
-	Started time.Time
-	Count   int
+type ownerRevocationCounts struct {
+	Tokens    int
+	Resources int
 }
 
-var ownerTokenRate = struct {
-	sync.Mutex
-	clients map[string]ownerTokenRateState
-}{clients: make(map[string]ownerTokenRateState)}
+var errOwnerConfirmation = errors.New("owner confirmation did not match")
 
 func (s *Server) handleTokensPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -72,6 +73,8 @@ func (s *Server) handleTokensPage(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
+	viewName := ownerTokenViewCookie(r)
+	s.clearOwnerTokenViewCookies(w, r)
 	identity, ok := s.ownerCookieIdentity(w, r)
 	data := map[string]interface{}{
 		"Title": "Owner tokens", "Description": "Manage the API tokens associated with this browser.",
@@ -91,6 +94,45 @@ func (s *Server) handleTokensPage(w http.ResponseWriter, r *http.Request) {
 			data["PrimaryToken"] = items[0].Masked
 		}
 		data["OwnerID"] = identity.OwnerID
+		var last4 string
+		if err := s.database.SQL.QueryRowContext(r.Context(), `SELECT token_last4 FROM api_tokens WHERE owner_id = ? AND id = ? AND kind = 'primary' AND revoked_at IS NULL`, identity.OwnerID, identity.TokenID).Scan(&last4); err != nil {
+			writeProblem(w, http.StatusServiceUnavailable, "token data is unavailable")
+			return
+		}
+		data["PrimaryLast4"] = last4
+		data["OwnerTokenCount"] = len(items)
+		data["OwnerResourceCount"] = 0
+		if viewName != "" {
+			var tokenID int64
+			kind := "linked"
+			if viewName == "primary" {
+				tokenID = identity.TokenID
+				kind = "primary"
+			} else {
+				tokenID, _ = strconv.ParseInt(viewName, 10, 64)
+			}
+			if tokenID > 0 {
+				var encrypted string
+				err := s.database.SQL.QueryRowContext(r.Context(), `SELECT token_enc FROM api_tokens WHERE owner_id = ? AND id = ? AND kind = ? AND revoked_at IS NULL`, identity.OwnerID, tokenID, kind).Scan(&encrypted)
+				if err == nil {
+					token, err := s.decryptOwnerToken(encrypted)
+					if err == nil && validOwnerTokenFormat(token) {
+						if kind == "primary" && tokenID == identity.TokenID {
+							data["SecretToken"] = token
+							data["PrimarySecret"] = true
+						} else if kind == "linked" {
+							for index := range items {
+								if items[index].ID == tokenID {
+									items[index].RevealedToken = token
+									break
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		data["Tokens"] = items
 	}
 	if err := s.renderPage(w, r, data); err != nil {
 		return
@@ -103,10 +145,6 @@ func (s *Server) handleTokenWebAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := strings.TrimSuffix(r.URL.Path, "/")
-	if ownerTokenStrictAction(path, http.MethodPost) && !s.takeOwnerTokenRateLimit(r) {
-		s.renderStatusError(w, r, http.StatusTooManyRequests)
-		return
-	}
 	switch path {
 	case "/server/preferences/token/create":
 		if _, ok := s.ownerRequestIdentity(w, r); ok {
@@ -114,8 +152,9 @@ func (s *Server) handleTokenWebAction(w http.ResponseWriter, r *http.Request) {
 			return
 		} else if token, ownerID, prefix, err := s.createOwnerPrimary(r.Context()); err == nil {
 			s.setOwnerTokenCookie(w, r, token)
+			s.setOwnerTokenViewCookie(w, r, "primary")
 			s.auditOwnerToken(r, "token.created", ownerID, prefix, "issue")
-			s.renderIssuedPrimary(w, r, token, ownerID, prefix)
+			http.Redirect(w, r, "/server/preferences/tokens#primary", http.StatusSeeOther)
 			return
 		} else {
 			s.renderStatusError(w, r, http.StatusServiceUnavailable)
@@ -141,7 +180,7 @@ func (s *Server) handleTokenWebAction(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Clear-Site-Data", `"storage"`)
 		http.Redirect(w, r, "/server/preferences/tokens", http.StatusSeeOther)
 		return
-	case "/server/preferences/token/reveal", "/server/preferences/token/rotate",
+	case "/server/preferences/token/reveal", "/server/preferences/token/rotate", "/server/preferences/token/revoke",
 		"/server/preferences/tokens", "/server/preferences/tokens/primary":
 		s.runTokenManagementAction(w, r, nil, path)
 		return
@@ -162,8 +201,8 @@ func (s *Server) handleTokenWebAction(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleTokensAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	path := strings.TrimSuffix(r.URL.Path, "/")
-	if ownerTokenStrictAction(path, r.Method) && !s.takeOwnerTokenRateLimit(r) {
-		writeProblem(w, http.StatusTooManyRequests, "too many token requests")
+	if path == "/api/v1/server/preferences/tokens/primary" && r.Method == http.MethodDelete {
+		s.runTokenAPIPrimaryAction(w, r, "revoke")
 		return
 	}
 	if path == "/api/v1/server/preferences/tokens/primary" && r.Method == http.MethodPost {
@@ -265,13 +304,28 @@ func (s *Server) runTokenManagementAction(w http.ResponseWriter, r *http.Request
 	}
 	switch path {
 	case "/server/preferences/token/reveal":
-		token, err := s.revealOwnerToken(r.Context(), identity.OwnerID, identity.TokenID)
+		_, err := s.revealOwnerToken(r.Context(), identity.OwnerID, identity.TokenID)
 		if err != nil {
 			s.renderStatusError(w, r, http.StatusServiceUnavailable)
 			return
 		}
 		s.auditOwnerToken(r, "token.revealed", identity.OwnerID, identity.Prefix, "primary")
-		s.renderTokenPageWithSecret(w, r, identity, token, nil)
+		s.setOwnerTokenViewCookie(w, r, "primary")
+		http.Redirect(w, r, "/server/preferences/tokens#primary", http.StatusSeeOther)
+	case "/server/preferences/token/revoke":
+		counts, err := s.revokeOwner(r.Context(), identity.OwnerID, r.PostFormValue("confirm"))
+		if errors.Is(err, errOwnerConfirmation) {
+			s.renderStatusError(w, r, http.StatusBadRequest)
+			return
+		}
+		if err != nil {
+			s.renderStatusError(w, r, http.StatusServiceUnavailable)
+			return
+		}
+		s.auditOwnerRevocation(r, identity.OwnerID, counts, "web")
+		s.clearOwnerTokenCookie(w, r)
+		w.Header().Set("Clear-Site-Data", `"storage"`)
+		http.Redirect(w, r, "/server/preferences/tokens", http.StatusSeeOther)
 	case "/server/preferences/token/rotate":
 		if r.PostFormValue("confirm") != "yes" {
 			s.renderStatusError(w, r, http.StatusBadRequest)
@@ -283,21 +337,24 @@ func (s *Server) runTokenManagementAction(w http.ResponseWriter, r *http.Request
 			return
 		}
 		s.setOwnerTokenCookie(w, r, token)
+		s.setOwnerTokenViewCookie(w, r, "primary")
 		identity.Prefix = prefix
 		s.auditOwnerToken(r, "token.rotated", identity.OwnerID, prefix, "primary")
-		s.renderTokenPageWithSecret(w, r, identity, token, nil)
+		http.Redirect(w, r, "/server/preferences/tokens#primary", http.StatusSeeOther)
 	case "/server/preferences/tokens", "/server/preferences/tokens/primary":
 		expiry := r.PostFormValue("expiry")
 		if custom := r.PostFormValue("custom_expiry"); custom != "" {
 			expiry = custom
 		}
-		token, item, err := s.createLinkedToken(r.Context(), identity.OwnerID, strings.TrimSpace(r.PostFormValue("name")), expiry)
+		_, item, err := s.createLinkedToken(r.Context(), identity.OwnerID, strings.TrimSpace(r.PostFormValue("name")), expiry)
 		if err != nil {
 			http.Redirect(w, r, "/server/preferences/tokens?error="+url.QueryEscape(ownerTokenMessage(err)), http.StatusSeeOther)
 			return
 		}
 		s.auditOwnerToken(r, "token.created", identity.OwnerID, item.Prefix, "linked")
-		s.renderTokenPageWithSecret(w, r, identity, token, &item)
+		viewName := strconv.FormatInt(item.ID, 10)
+		s.setOwnerTokenViewCookie(w, r, viewName)
+		http.Redirect(w, r, "/server/preferences/tokens#token-"+viewName, http.StatusSeeOther)
 	default:
 		s.renderStatusError(w, r, http.StatusNotFound)
 	}
@@ -306,25 +363,29 @@ func (s *Server) runTokenManagementAction(w http.ResponseWriter, r *http.Request
 func (s *Server) runLinkedWebAction(w http.ResponseWriter, r *http.Request, identity ownerTokenIdentity, id int64, action string) {
 	switch action {
 	case "reveal":
-		token, prefix, err := s.revealLinkedToken(r.Context(), identity.OwnerID, id)
+		_, prefix, err := s.revealLinkedToken(r.Context(), identity.OwnerID, id)
 		if err != nil {
 			s.renderStatusError(w, r, http.StatusNotFound)
 			return
 		}
 		s.auditOwnerToken(r, "token.revealed", identity.OwnerID, prefix, "linked")
-		s.renderTokenPageWithSecret(w, r, identity, token, nil)
+		viewName := strconv.FormatInt(id, 10)
+		s.setOwnerTokenViewCookie(w, r, viewName)
+		http.Redirect(w, r, "/server/preferences/tokens#token-"+viewName, http.StatusSeeOther)
 	case "rotate":
 		if r.PostFormValue("confirm") != "yes" {
 			s.renderStatusError(w, r, http.StatusBadRequest)
 			return
 		}
-		token, prefix, err := s.rotateLinkedToken(r.Context(), identity.OwnerID, id)
+		_, prefix, err := s.rotateLinkedToken(r.Context(), identity.OwnerID, id)
 		if err != nil {
 			s.renderStatusError(w, r, http.StatusNotFound)
 			return
 		}
 		s.auditOwnerToken(r, "token.rotated", identity.OwnerID, prefix, "linked")
-		s.renderTokenPageWithSecret(w, r, identity, token, nil)
+		viewName := strconv.FormatInt(id, 10)
+		s.setOwnerTokenViewCookie(w, r, viewName)
+		http.Redirect(w, r, "/server/preferences/tokens#token-"+viewName, http.StatusSeeOther)
 	case "update":
 		name, expiry := strings.TrimSpace(r.PostFormValue("name")), r.PostFormValue("expiry")
 		if custom := r.PostFormValue("custom_expiry"); custom != "" {
@@ -356,6 +417,32 @@ func (s *Server) runTokenAPIPrimaryAction(w http.ResponseWriter, r *http.Request
 	identity, ok := s.ownerBearerIdentity(r)
 	if !ok || identity.Kind != "primary" {
 		s.writeTokenAuthError(w, r, identity, ok)
+		return
+	}
+	if action == "revoke" {
+		if r.Method != http.MethodDelete {
+			w.Header().Set("Allow", http.MethodDelete)
+			writeProblem(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		var input struct {
+			Confirm string `json:"confirm"`
+		}
+		if err := decodeOwnerTokenJSON(w, r, &input); err != nil {
+			writeProblem(w, http.StatusBadRequest, "a valid confirmation is required")
+			return
+		}
+		counts, err := s.revokeOwner(r.Context(), identity.OwnerID, input.Confirm)
+		if errors.Is(err, errOwnerConfirmation) {
+			writeProblem(w, http.StatusBadRequest, "owner confirmation did not match")
+			return
+		}
+		if err != nil {
+			writeProblem(w, http.StatusServiceUnavailable, "owner token revocation is unavailable")
+			return
+		}
+		s.auditOwnerRevocation(r, identity.OwnerID, counts, "api")
+		respondJSON(w, http.StatusOK, map[string]int{"tokens": counts.Tokens, "resources": counts.Resources})
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -443,72 +530,65 @@ func (s *Server) runTokenAPILinkedAction(w http.ResponseWriter, r *http.Request,
 	writeProblem(w, http.StatusMethodNotAllowed, "method not allowed")
 }
 
-func (s *Server) renderTokenPageWithSecret(w http.ResponseWriter, r *http.Request, identity ownerTokenIdentity, token string, created *ownerTokenListItem) {
-	items, err := s.listOwnerTokens(r.Context(), identity.OwnerID)
-	if err != nil {
-		s.renderStatusError(w, r, http.StatusServiceUnavailable)
-		return
-	}
-	primarySecret := strings.HasPrefix(token, "own_") && token[:12] == identity.Prefix
-	for index := range items {
-		if items[index].Prefix == token[:12] && items[index].Name != "" {
-			items[index].RevealedToken = token
-		}
-	}
-	data := map[string]interface{}{
-		"Title": "Owner tokens", "Description": "Manage the API tokens associated with this browser.",
-		"Page": "preferences-tokens", "ContentTemplate": "tokens-content", "Version": Version,
-		"HasOwner": true, "CSRFToken": s.csrfToken(time.Now()), "Tokens": items, "LinkedCount": max(0, len(items)-1),
-		"PrimaryToken": primaryTokenMask(items), "SecretToken": token, "PrimarySecret": primarySecret,
-		"CreatedToken": created, "OwnerID": identity.OwnerID,
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	if err := s.renderPage(w, r, data); err != nil {
-		return
-	}
-}
-
-func (s *Server) renderIssuedPrimary(w http.ResponseWriter, r *http.Request, token, ownerID, prefix string) {
-	identity := ownerTokenIdentity{OwnerID: ownerID, Prefix: prefix, Kind: "primary"}
-	items, _ := s.listOwnerTokens(r.Context(), ownerID)
-	data := map[string]interface{}{
-		"Title": "Owner tokens", "Description": "Manage the API tokens associated with this browser.",
-		"Page": "preferences-tokens", "ContentTemplate": "tokens-content", "Version": Version,
-		"HasOwner": true, "CSRFToken": s.csrfToken(time.Now()), "Tokens": items, "LinkedCount": max(0, len(items)-1),
-		"PrimaryToken": primaryTokenMask(items), "SecretToken": token,
-		"PrimarySecret": true,
-		"OwnerID":       ownerID,
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	if err := s.renderPage(w, r, data); err != nil {
-		return
-	}
-	_ = identity
-}
-
 func (s *Server) ownerCookieIdentity(w http.ResponseWriter, r *http.Request) (ownerTokenIdentity, bool) {
-	newCookie, newErr := r.Cookie(ownerTokenCookieName)
-	if newErr == nil {
-		identity, ok := s.resolveOwnerToken(r.Context(), newCookie.Value)
-		if !ok || identity.Kind != "primary" {
-			s.clearOwnerTokenCookie(w, r)
-			return ownerTokenIdentity{}, false
+	canonical, canonicalErr := r.Cookie(ownerTokenCookieName)
+	if canonicalErr == nil {
+		identity, ok := s.resolveOwnerToken(r.Context(), canonical.Value)
+		if ok && identity.Kind == "primary" {
+			s.setOwnerTokenCookie(w, r, canonical.Value)
+			if _, err := r.Cookie(ownerTokenLegacyCookieName); err == nil {
+				s.clearLegacyOwnerTokenCookie(w, r)
+			}
+			return identity, true
 		}
-		s.setOwnerTokenCookie(w, r, newCookie.Value)
-		return identity, true
 	}
-	legacyCookie, legacyErr := r.Cookie(legacyOwnerTokenCookieName)
-	if legacyErr != nil || legacyCookie.Value == "" {
-		return ownerTokenIdentity{}, false
+	legacy, legacyErr := r.Cookie(ownerTokenLegacyCookieName)
+	if legacyErr == nil && s.ownerLegacyCookieMigrationActive(r.Context(), time.Now()) {
+		identity, ok := s.resolveOwnerToken(r.Context(), legacy.Value)
+		if ok && identity.Kind == "primary" {
+			s.setOwnerTokenCookie(w, r, legacy.Value)
+			s.clearLegacyOwnerTokenCookie(w, r)
+			return identity, true
+		}
 	}
-	identity, ok := s.resolveOwnerToken(r.Context(), legacyCookie.Value)
-	if !ok || identity.Kind != "primary" {
+	if canonicalErr == nil {
+		s.clearOwnerTokenCookie(w, r)
+	}
+	if legacyErr == nil {
 		s.clearLegacyOwnerTokenCookie(w, r)
-		return ownerTokenIdentity{}, false
 	}
-	s.setOwnerTokenCookie(w, r, legacyCookie.Value)
-	s.clearLegacyOwnerTokenCookie(w, r)
-	return identity, true
+	return ownerTokenIdentity{}, false
+}
+
+func (s *Server) ownerLegacyCookieMigrationActive(ctx context.Context, now time.Time) bool {
+	if s.database == nil || s.database.SQL == nil {
+		return false
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	var stored string
+	if err := s.database.SQL.QueryRowContext(ctx, `SELECT value FROM config WHERE key = ?`, ownerTokenLegacyMigrationStartedKey).Scan(&stored); err != nil {
+		return false
+	}
+	startedUnix, err := strconv.ParseInt(stored, 10, 64)
+	if err != nil || startedUnix <= 0 {
+		return false
+	}
+	deadline := time.Unix(startedUnix, 0).Add(ownerTokenCookieMaxAge(s.cfg.Server.Tokens.CookieMaxAge))
+	return now.Before(deadline)
+}
+
+func (s *Server) initializeOwnerTokenLegacyMigration(ctx context.Context, now time.Time) error {
+	if s.database == nil || s.database.SQL == nil {
+		return nil
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	startedAt := now.UTC().Unix()
+	_, err := s.database.SQL.ExecContext(ctx, `INSERT OR IGNORE INTO config (key, value, type, updated_at) VALUES (?, ?, 'integer', ?)`, ownerTokenLegacyMigrationStartedKey, strconv.FormatInt(startedAt, 10), startedAt)
+	return err
 }
 
 func (s *Server) ownerBearerIdentity(r *http.Request) (ownerTokenIdentity, bool) {
@@ -604,7 +684,7 @@ func (s *Server) createOwnerPrimary(ctx context.Context) (string, string, string
 	if _, err := tx.ExecContext(ctx, `INSERT INTO owners (id, created_at, last_seen_at) VALUES (?, ?, ?)`, ownerID, time.Now().Unix(), time.Now().Unix()); err != nil {
 		return "", "", "", err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO api_tokens (owner_id, kind, name, token_hash, token_prefix, token_enc, created_at) VALUES (?, 'primary', NULL, ?, ?, ?, ?)`, ownerID, hex.EncodeToString(hash[:]), prefix, enc, time.Now().Unix()); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO api_tokens (owner_id, kind, name, token_hash, token_prefix, token_last4, token_enc, created_at) VALUES (?, 'primary', NULL, ?, ?, ?, ?, ?)`, ownerID, hex.EncodeToString(hash[:]), prefix, token[len(token)-4:], enc, time.Now().Unix()); err != nil {
 		return "", "", "", err
 	}
 	if err := tx.Commit(); err != nil {
@@ -657,9 +737,92 @@ func (s *Server) decryptOwnerToken(value string) (string, error) {
 	return string(plain), err
 }
 
+func (s *Server) migrateOwnerTokenLast4(ctx context.Context) error {
+	if s.database == nil || s.database.SQL == nil {
+		return nil
+	}
+	rows, err := s.database.SQL.QueryContext(ctx, `SELECT id, token_enc FROM api_tokens WHERE token_last4 = ''`)
+	if err != nil {
+		return err
+	}
+	type legacyToken struct {
+		id        int64
+		encrypted string
+	}
+	var pending []legacyToken
+	for rows.Next() {
+		var item legacyToken
+		if err := rows.Scan(&item.id, &item.encrypted); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		pending = append(pending, item)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, item := range pending {
+		token, err := s.decryptOwnerToken(item.encrypted)
+		if err != nil || !validOwnerTokenFormat(token) {
+			return fmt.Errorf("migrate owner-token mask for token %d: encrypted token cannot be read", item.id)
+		}
+		if _, err := s.database.SQL.ExecContext(ctx, `UPDATE api_tokens SET token_last4 = ? WHERE id = ? AND token_last4 = ''`, token[len(token)-4:], item.id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Server) setOwnerTokenCookie(w http.ResponseWriter, r *http.Request, token string) {
 	maxAge := ownerTokenCookieMaxAge(s.cfg.Server.Tokens.CookieMaxAge)
-	http.SetCookie(w, &http.Cookie{Name: ownerTokenCookieName, Value: token, Path: "/", MaxAge: int(maxAge.Seconds()), Expires: time.Now().Add(maxAge), HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: ownerTokenCookieName, Value: token, Path: "/", MaxAge: int(maxAge.Seconds()), Expires: time.Now().Add(maxAge), HttpOnly: true, Secure: ownerTokenCookieSecure(r), SameSite: http.SameSiteStrictMode})
+}
+
+func (s *Server) setOwnerTokenViewCookie(w http.ResponseWriter, r *http.Request, viewName string) {
+	s.clearOwnerTokenViewCookies(w, r)
+	maxAge := int(ownerTokenViewCookieLifetime.Seconds())
+	http.SetCookie(w, &http.Cookie{Name: ownerTokenViewCookieName(), Value: viewName, Path: "/server/preferences/tokens", MaxAge: maxAge, Expires: time.Now().Add(ownerTokenViewCookieLifetime), HttpOnly: true, Secure: ownerTokenCookieSecure(r), SameSite: http.SameSiteStrictMode})
+}
+
+func ownerTokenViewCookie(r *http.Request) string {
+	cookie, err := r.Cookie(ownerTokenViewCookieName())
+	if err != nil {
+		return ""
+	}
+	return cookie.Value
+}
+
+func ownerTokenViewCookieName() string {
+	projectName := strings.SplitN(ownerTokenCookieName, "_owner_token_", 2)[0]
+	return projectName + "_token_view"
+}
+
+func (s *Server) clearOwnerTokenViewCookies(w http.ResponseWriter, r *http.Request) {
+	for _, cookie := range r.Cookies() {
+		if cookie.Name != ownerTokenViewCookieName() {
+			continue
+		}
+		http.SetCookie(w, &http.Cookie{Name: cookie.Name, Value: "", Path: "/server/preferences/tokens", MaxAge: -1, Expires: time.Unix(1, 0), HttpOnly: true, Secure: ownerTokenCookieSecure(r), SameSite: http.SameSiteStrictMode})
+	}
+}
+
+func ownerTokenCookieSecure(r *http.Request) bool {
+	if r == nil {
+		return true
+	}
+	host := r.Host
+	if host == "" && r.URL != nil {
+		host = r.URL.Host
+	}
+	if parsed, err := url.Parse("//" + host); err == nil && parsed.Hostname() != "" {
+		host = parsed.Hostname()
+	}
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	return !strings.HasSuffix(host, ".i2p")
 }
 
 func ownerTokenCookieMaxAge(value string) time.Duration {
@@ -683,16 +846,15 @@ func ownerTokenCookieMaxAge(value string) time.Duration {
 }
 
 func (s *Server) clearOwnerTokenCookie(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, &http.Cookie{Name: ownerTokenCookieName, Value: "", Path: "/", MaxAge: -1, Expires: time.Unix(1, 0), HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
-	s.clearLegacyOwnerTokenCookie(w, r)
+	http.SetCookie(w, &http.Cookie{Name: ownerTokenCookieName, Value: "", Path: "/", MaxAge: -1, Expires: time.Unix(1, 0), HttpOnly: true, Secure: ownerTokenCookieSecure(r), SameSite: http.SameSiteStrictMode})
 }
 
 func (s *Server) clearLegacyOwnerTokenCookie(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, &http.Cookie{Name: legacyOwnerTokenCookieName, Value: "", Path: "/", MaxAge: -1, Expires: time.Unix(1, 0), HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: ownerTokenLegacyCookieName, Value: "", Path: "/", MaxAge: -1, Expires: time.Unix(1, 0), HttpOnly: true, Secure: ownerTokenCookieSecure(r), SameSite: http.SameSiteStrictMode})
 }
 
 func (s *Server) listOwnerTokens(ctx context.Context, ownerID string) ([]ownerTokenListItem, error) {
-	rows, err := s.database.SQL.QueryContext(ctx, `SELECT id, COALESCE(name, ''), token_prefix, token_enc, created_at, last_used_at, expires_at, revoked_at FROM api_tokens WHERE owner_id = ? ORDER BY kind = 'linked', created_at, id`, ownerID)
+	rows, err := s.database.SQL.QueryContext(ctx, `SELECT id, COALESCE(name, ''), token_prefix, token_last4, created_at, last_used_at, expires_at, revoked_at FROM api_tokens WHERE owner_id = ? ORDER BY kind = 'linked', created_at, id`, ownerID)
 	if err != nil {
 		return nil, err
 	}
@@ -700,15 +862,10 @@ func (s *Server) listOwnerTokens(ctx context.Context, ownerID string) ([]ownerTo
 	items := make([]ownerTokenListItem, 0)
 	for rows.Next() {
 		var item ownerTokenListItem
-		var encrypted string
-		if err := rows.Scan(&item.ID, &item.Name, &item.Prefix, &encrypted, &item.CreatedAt, &item.LastUsed, &item.ExpiresAt, &item.RevokedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.Name, &item.Prefix, &item.Last4, &item.CreatedAt, &item.LastUsed, &item.ExpiresAt, &item.RevokedAt); err != nil {
 			return nil, err
 		}
-		token, err := s.decryptOwnerToken(encrypted)
-		if err != nil || !validOwnerTokenFormat(token) {
-			return nil, fmt.Errorf("stored owner token cannot be decrypted")
-		}
-		item.Masked = maskOwnerToken(token)
+		item.Masked = maskOwnerTokenLast4(item.Last4)
 		item.Status = "active"
 		item.CreatedDisplay = time.Unix(item.CreatedAt, 0).UTC().Format("2006-01-02 15:04 UTC")
 		if item.LastUsed.Valid {
@@ -735,18 +892,11 @@ func (s *Server) listOwnerTokens(ctx context.Context, ownerID string) ([]ownerTo
 	return items, rows.Err()
 }
 
-func maskOwnerToken(token string) string {
-	if len(token) < 4 {
+func maskOwnerTokenLast4(last4 string) string {
+	if len(last4) != 4 {
 		return "own_••••••••••••••••••••••••"
 	}
-	return "own_••••••••••••••••••••••••" + token[len(token)-4:]
-}
-
-func primaryTokenMask(items []ownerTokenListItem) string {
-	if len(items) == 0 {
-		return "own_••••••••••••••••••••••••"
-	}
-	return items[0].Masked
+	return "own_••••••••••••••••••••••••" + last4
 }
 
 func (s *Server) revealOwnerToken(ctx context.Context, ownerID string, tokenID int64) (string, error) {
@@ -768,7 +918,7 @@ func (s *Server) rotateOwnerToken(ctx context.Context, ownerID string, tokenID i
 	}
 	hash := sha256.Sum256([]byte(token))
 	prefix := token[:12]
-	result, err := s.database.SQL.ExecContext(ctx, `UPDATE api_tokens SET token_hash = ?, token_prefix = ?, token_enc = ?, rotated_at = ? WHERE owner_id = ? AND id = ? AND kind = 'primary' AND revoked_at IS NULL`, hex.EncodeToString(hash[:]), prefix, enc, time.Now().Unix(), ownerID, tokenID)
+	result, err := s.database.SQL.ExecContext(ctx, `UPDATE api_tokens SET token_hash = ?, token_prefix = ?, token_last4 = ?, token_enc = ?, rotated_at = ? WHERE owner_id = ? AND id = ? AND kind = 'primary' AND revoked_at IS NULL`, hex.EncodeToString(hash[:]), prefix, token[len(token)-4:], enc, time.Now().Unix(), ownerID, tokenID)
 	if err != nil {
 		return "", "", err
 	}
@@ -819,7 +969,7 @@ func (s *Server) createLinkedToken(ctx context.Context, ownerID, name, expiry st
 	if expiresAt != 0 {
 		expires = expiresAt
 	}
-	result, err := s.database.SQL.ExecContext(ctx, `INSERT INTO api_tokens (owner_id, kind, name, token_hash, token_prefix, token_enc, created_at, expires_at) VALUES (?, 'linked', ?, ?, ?, ?, ?, ?)`, ownerID, name, hex.EncodeToString(hash[:]), token[:12], enc, now, expires)
+	result, err := s.database.SQL.ExecContext(ctx, `INSERT INTO api_tokens (owner_id, kind, name, token_hash, token_prefix, token_last4, token_enc, created_at, expires_at) VALUES (?, 'linked', ?, ?, ?, ?, ?, ?, ?)`, ownerID, name, hex.EncodeToString(hash[:]), token[:12], token[len(token)-4:], enc, now, expires)
 	if err != nil {
 		return "", ownerTokenListItem{}, err
 	}
@@ -827,7 +977,7 @@ func (s *Server) createLinkedToken(ctx context.Context, ownerID, name, expiry st
 	if err != nil {
 		return "", ownerTokenListItem{}, err
 	}
-	item := ownerTokenListItem{ID: id, Name: name, Prefix: token[:12], Masked: maskOwnerToken(token), CreatedAt: now, CreatedDisplay: time.Unix(now, 0).UTC().Format("2006-01-02 15:04 UTC"), LastUsedDisplay: "Never", ExpiresDisplay: "Never", Status: "active"}
+	item := ownerTokenListItem{ID: id, Name: name, Prefix: token[:12], Last4: token[len(token)-4:], Masked: maskOwnerTokenLast4(token[len(token)-4:]), CreatedAt: now, CreatedDisplay: time.Unix(now, 0).UTC().Format("2006-01-02 15:04 UTC"), LastUsedDisplay: "Never", ExpiresDisplay: "Never", Status: "active"}
 	if expiresAt != 0 {
 		item.ExpiresAt = sql.NullInt64{Int64: expiresAt, Valid: true}
 		item.ExpiresAtValue = &expiresAt
@@ -878,7 +1028,7 @@ func (s *Server) rotateLinkedToken(ctx context.Context, ownerID string, id int64
 		return "", "", err
 	}
 	hash := sha256.Sum256([]byte(token))
-	result, err := s.database.SQL.ExecContext(ctx, `UPDATE api_tokens SET token_hash = ?, token_prefix = ?, token_enc = ?, rotated_at = ? WHERE owner_id = ? AND id = ? AND kind = 'linked' AND revoked_at IS NULL`, hex.EncodeToString(hash[:]), token[:12], enc, time.Now().Unix(), ownerID, id)
+	result, err := s.database.SQL.ExecContext(ctx, `UPDATE api_tokens SET token_hash = ?, token_prefix = ?, token_last4 = ?, token_enc = ?, rotated_at = ? WHERE owner_id = ? AND id = ? AND kind = 'linked' AND revoked_at IS NULL`, hex.EncodeToString(hash[:]), token[:12], token[len(token)-4:], enc, time.Now().Unix(), ownerID, id)
 	if err != nil {
 		return "", "", err
 	}
@@ -935,45 +1085,59 @@ func (s *Server) revokeLinkedToken(ctx context.Context, ownerID string, id int64
 	return prefix, nil
 }
 
-func (s *Server) takeOwnerTokenRateLimit(r *http.Request) bool {
-	peer, _, err := net.SplitHostPort(r.RemoteAddr)
+func (s *Server) revokeOwner(ctx context.Context, ownerID, confirmation string) (ownerRevocationCounts, error) {
+	var counts ownerRevocationCounts
+	var last4 string
+	tx, err := s.database.SQL.BeginTx(ctx, nil)
 	if err != nil {
-		peer = r.RemoteAddr
+		return counts, err
 	}
-	now := time.Now()
-	window := time.Duration(s.cfg.Server.RateLimit.Strict.Window) * time.Second
-	limit := s.cfg.Server.RateLimit.Strict.Requests
-	if window <= 0 {
-		window = 900 * time.Second
+	defer func() { _ = tx.Rollback() }()
+	if err := tx.QueryRowContext(ctx, `SELECT token_last4 FROM api_tokens WHERE owner_id = ? AND kind = 'primary' AND revoked_at IS NULL`, ownerID).Scan(&last4); err != nil {
+		return counts, err
 	}
-	if limit <= 0 {
-		limit = 10
+	if len(confirmation) != len(last4) || subtle.ConstantTimeCompare([]byte(confirmation), []byte(last4)) != 1 {
+		return counts, errOwnerConfirmation
 	}
-	ownerTokenRate.Lock()
-	defer ownerTokenRate.Unlock()
-	for key, state := range ownerTokenRate.clients {
-		if now.Sub(state.Started) >= window {
-			delete(ownerTokenRate.clients, key)
-		}
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM api_tokens WHERE owner_id = ?`, ownerID).Scan(&counts.Tokens); err != nil {
+		return counts, err
 	}
-	state := ownerTokenRate.clients[peer]
-	if state.Started.IsZero() || now.Sub(state.Started) >= window {
-		state = ownerTokenRateState{Started: now}
+	result, err := tx.ExecContext(ctx, `DELETE FROM owners WHERE id = ?`, ownerID)
+	if err != nil {
+		return counts, err
 	}
-	state.Count++
-	ownerTokenRate.clients[peer] = state
-	return state.Count <= limit
+	deleted, err := result.RowsAffected()
+	if err != nil || deleted != 1 {
+		return counts, sql.ErrNoRows
+	}
+	counts.Resources = 0
+	if err := tx.Commit(); err != nil {
+		return counts, err
+	}
+	return counts, nil
+}
+
+func (s *Server) auditOwnerRevocation(r *http.Request, ownerID string, counts ownerRevocationCounts, source string) {
+	if s.database == nil || s.database.SQL == nil {
+		return
+	}
+	details, _ := json.Marshal(map[string]interface{}{"owner_id": ownerID, "scope": "owner", "tokens": counts.Tokens, "resources": counts.Resources, "source": source})
+	_, _ = s.database.SQL.ExecContext(r.Context(), `INSERT INTO audit_log (timestamp, level, category, action, actor_ip, target_type, target_id, details, success) VALUES (?, 'info', 'token', 'token.revoked', ?, 'owner', ?, ?, 1)`, time.Now().Unix(), clientIP(r), ownerID, string(details))
+	_ = logging.RecordAudit(logging.AuditRecord{Event: "token.revoked", Category: "authentication", Severity: "info", Actor: logging.AuditActor{Type: "owner", ID: ownerID, IP: clientIP(r)}, Target: map[string]any{"type": "owner", "id": ownerID}, Details: map[string]any{"scope": "owner", "tokens": counts.Tokens, "resources": counts.Resources}, Result: "success", Source: source, UserAgent: r.UserAgent()})
 }
 
 func ownerTokenStrictAction(path, method string) bool {
+	if path == "/api/v1/server/preferences/tokens/primary" && method == http.MethodDelete {
+		return true
+	}
 	if method != http.MethodPost {
 		return false
 	}
-	if path == "/server/preferences/token/create" || path == "/server/preferences/token/restore" ||
-		path == "/server/preferences/token/reveal" || path == "/server/preferences/token/rotate" ||
+	if path == "/server/preferences/token/create" || path == "/server/preferences/tokens" || path == "/server/preferences/token/restore" ||
+		path == "/server/preferences/token/reveal" || path == "/server/preferences/token/rotate" || path == "/server/preferences/token/revoke" ||
 		path == "/api/v1/server/preferences/tokens/primary" ||
 		path == "/api/v1/server/preferences/tokens/primary/reveal" ||
-		path == "/api/v1/server/preferences/tokens/primary/rotate" {
+		path == "/api/v1/server/preferences/tokens/primary/rotate" || path == "/api/v1/server/preferences/tokens" {
 		return true
 	}
 	for _, prefix := range []string{"/server/preferences/tokens/", "/api/v1/server/preferences/tokens/"} {
@@ -990,26 +1154,36 @@ func (s *Server) auditOwnerToken(r *http.Request, action, ownerID, prefix, sourc
 	}
 	details, _ := json.Marshal(map[string]string{"owner_id": ownerID, "token_prefix": prefix, "source": source})
 	_, _ = s.database.SQL.ExecContext(r.Context(), `INSERT INTO audit_log (timestamp, level, category, action, actor_ip, target_type, target_id, details, success) VALUES (?, 'info', 'token', ?, ?, 'owner', ?, ?, 1)`, time.Now().Unix(), action, clientIP(r), ownerID, string(details))
+	_ = logging.RecordAudit(logging.AuditRecord{Event: action, Category: "authentication", Severity: "info", Actor: logging.AuditActor{Type: "owner", ID: ownerID, IP: clientIP(r)}, Target: map[string]any{"type": "owner", "id": ownerID}, Details: map[string]any{"token_prefix": prefix, "operation": source}, Result: "success", Source: ownerTokenAuditSource(r), UserAgent: r.UserAgent()})
+}
+
+func ownerTokenAuditSource(r *http.Request) string {
+	if strings.HasPrefix(r.URL.Path, "/mcp") {
+		return "mcp"
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		return "api"
+	}
+	return "web"
 }
 
 func clientIP(r *http.Request) string {
-	peer, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err == nil {
-		return peer
-	}
-	return r.RemoteAddr
+	return resolvedClientIP(r)
 }
 
 func (s *Server) writeTokenAuthError(w http.ResponseWriter, r *http.Request, identity ownerTokenIdentity, ok bool) {
 	if !ok {
+		_ = logging.RecordAudit(logging.AuditRecord{Event: "authentication.failed", Category: "authentication", Severity: "warn", Actor: logging.AuditActor{Type: "anonymous", IP: clientIP(r)}, Details: map[string]any{"reason": "invalid_or_revoked_token"}, Result: "failure", Source: ownerTokenAuditSource(r), UserAgent: r.UserAgent()})
 		w.Header().Set("WWW-Authenticate", `Bearer realm="anime"`)
 		writeProblem(w, http.StatusUnauthorized, "a valid primary owner token is required")
 		return
 	}
 	if identity.Kind != "primary" {
+		_ = logging.RecordAudit(logging.AuditRecord{Event: "authentication.insufficient_scope", Category: "authentication", Severity: "warn", Actor: logging.AuditActor{Type: "owner", ID: identity.OwnerID, IP: clientIP(r)}, Details: map[string]any{"reason": "primary_token_required"}, Result: "failure", Source: ownerTokenAuditSource(r), UserAgent: r.UserAgent()})
 		writeProblem(w, http.StatusForbidden, "primary token required")
 		return
 	}
+	_ = logging.RecordAudit(logging.AuditRecord{Event: "authentication.failed", Category: "authentication", Severity: "warn", Actor: logging.AuditActor{Type: "owner", ID: identity.OwnerID, IP: clientIP(r)}, Details: map[string]any{"reason": "primary_token_required"}, Result: "failure", Source: ownerTokenAuditSource(r), UserAgent: r.UserAgent()})
 	writeProblem(w, http.StatusUnauthorized, "a valid primary owner token is required")
 }
 

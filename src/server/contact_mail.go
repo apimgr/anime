@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/base64"
@@ -11,6 +12,7 @@ import (
 	"log"
 	"mime"
 	"net"
+	"net/http"
 	"net/mail"
 	"net/netip"
 	"net/smtp"
@@ -19,7 +21,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/apimgr/anime/src/common/i18n"
 	"github.com/apimgr/anime/src/config"
+	notifications "github.com/apimgr/anime/src/notify"
 )
 
 func (s *Server) contactRecipient(kind string) string {
@@ -46,14 +50,23 @@ func (s *Server) contactRecipient(kind string) string {
 	return strings.TrimSpace(s.cfg.Server.Contact.Admin.Email)
 }
 
-func (s *Server) sendContactNotification(rHost, kind, senderName, senderEmail, subject, body string) error {
+func (s *Server) sendContactNotification(r *http.Request, rHost, kind, senderName, senderEmail, subject, body, language string) error {
+	var webhookErr error
+	if contactPrivateNetwork(r) {
+		log.Printf("WARN notification.webhook_skipped network=overlay event=contact.%s_received", kind)
+	} else {
+		webhookErr = s.sendContactWebhookSummary(kind)
+	}
 	if signature, err := s.signSecurityNotice([]byte(body)); err == nil {
-		body += "\n\nOpenPGP signature:\n" + string(signature)
+		body += "\n\n" + i18n.Translate(language, "email.security.signature_label") + ":\n" + string(signature)
 	}
 	to := s.contactRecipient(kind)
 	toAddress, err := mail.ParseAddress(to)
 	if err != nil || toAddress.Address != to {
-		return fmt.Errorf("contact recipient is not configured")
+		if webhookErr == nil {
+			return nil
+		}
+		return fmt.Errorf("contact recipient and webhook are not configured")
 	}
 	settings := s.cfg.Server.Notifications.Email
 	host := strings.TrimSpace(settings.SMTP.Host)
@@ -62,9 +75,14 @@ func (s *Server) sendContactNotification(rHost, kind, senderName, senderEmail, s
 		port = 587
 	}
 	if host == "" {
-		return s.sendSMTPMessage("", port, settings, toAddress.Address, rHost, senderName, senderEmail, subject, body)
+		err = s.sendSMTPMessage("", port, settings, toAddress.Address, rHost, senderName, senderEmail, subject, body)
+	} else {
+		err = s.sendSMTPMessage(host, port, settings, toAddress.Address, rHost, senderName, senderEmail, subject, body)
 	}
-	return s.sendSMTPMessage(host, port, settings, toAddress.Address, rHost, senderName, senderEmail, subject, body)
+	if err == nil || webhookErr == nil {
+		return nil
+	}
+	return fmt.Errorf("contact email and webhook delivery failed")
 }
 
 func (s *Server) sendSMTPMessage(host string, port int, settings config.EmailConfig, to, requestHost, senderName, senderEmail, subject, body string) error {
@@ -201,68 +219,56 @@ func (s *Server) initializeSMTP() {
 	}
 	s.smtpProbed = true
 	if host != "" {
-		s.smtpAvailable = probeSMTP(host, port, settings)
-		if !s.smtpAvailable {
-			log.Printf("email.smtp_unavailable host=%q port=%d", host, port)
-		} else if address, err := netip.ParseAddr(host); err == nil && privateSMTPAddress(address) {
-			log.Printf("SMTP host %s is a private address: TLS certificate verification skipped", host)
-		}
-		return
-	}
-	for _, candidate := range s.smtpHostCandidates(s.cfg.Server.FQDN) {
-		for _, candidatePort := range []int{25, 465, 587} {
-			if probeSMTP(candidate, candidatePort, settings) {
-				s.cfg.Server.Notifications.Email.SMTP.Host = candidate
-				s.cfg.Server.Notifications.Email.SMTP.Port = candidatePort
-				s.smtpAvailable = true
-				log.Printf("email.smtp_detected host=%q port=%d", candidate, candidatePort)
-				if err := config.SaveCurrent(); err != nil {
-					log.Printf("email.smtp_config_save_failed")
+		s.emailTransport = s.probeNotificationSMTP(host, port, settings)
+	} else {
+		for _, candidate := range s.smtpHostCandidates(s.cfg.Server.FQDN) {
+			for _, candidatePort := range []int{25, 465, 587} {
+				if transport := s.probeNotificationSMTP(candidate, candidatePort, settings); transport != nil {
+					s.emailTransport = transport
+					log.Printf("email.smtp_detected host=%q port=%d", candidate, candidatePort)
+					break
 				}
-				if address, err := netip.ParseAddr(candidate); err == nil && privateSMTPAddress(address) {
-					log.Printf("SMTP host %s is a private address: TLS certificate verification skipped", candidate)
-				}
-				return
+			}
+			if s.emailTransport != nil {
+				break
 			}
 		}
 	}
-	log.Printf("email.smtp_unavailable")
+	s.smtpAvailable = s.emailTransport != nil
+	if !s.smtpAvailable {
+		log.Printf("email.configured=false")
+	} else if address, err := netip.ParseAddr(s.emailTransport.Config.Host); err == nil && privateSMTPAddress(address) {
+		log.Printf("SMTP host %s is a private address: TLS certificate verification skipped", s.emailTransport.Config.Host)
+	}
+	s.configureNotificationDispatcher()
 }
 
-func probeSMTP(host string, port int, settings config.EmailConfig) bool {
-	mode := strings.ToLower(strings.TrimSpace(settings.SMTP.TLS))
-	if mode == "" {
-		mode = "auto"
+func (s *Server) probeNotificationSMTP(host string, port int, settings config.EmailConfig) *notifications.SMTPTransport {
+	fromName := strings.TrimSpace(settings.From.Name)
+	if fromName == "" {
+		fromName = strings.TrimSpace(s.cfg.Server.Branding.Title)
 	}
-	if port < 1 || port > 65535 || !validRequestHost(host) || !oneOf(mode, "auto", "tls", "starttls", "none") {
-		return false
+	if fromName == "" {
+		fromName = "Anime"
 	}
-	conn, err := dialSMTP(net.JoinHostPort(host, strconv.Itoa(port)), host, port, mode)
+	fqdn := strings.TrimSpace(s.cfg.Server.FQDN)
+	if fqdn == "" {
+		fqdn = "localhost"
+	}
+	fromEmail := strings.TrimSpace(settings.From.Email)
+	if fromEmail == "" {
+		fromEmail = "no-reply@" + fqdn
+	}
+	transport, err := notifications.NewSMTPTransport(notifications.SMTPConfig{Host: host, Port: port, Username: settings.SMTP.Username, Password: settings.SMTP.Password, TLS: settings.SMTP.TLS, FromName: fromName, FromEmail: fromEmail, ReplyTo: settings.ReplyTo, FQDN: fqdn, Timeout: 8 * time.Second})
 	if err != nil {
-		return false
+		return nil
 	}
-	defer closeAndLog(conn, "SMTP probe connection")
-	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-	client, err := smtp.NewClient(conn, host)
-	if err != nil {
-		return false
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	if err := transport.Probe(ctx); err != nil {
+		return nil
 	}
-	defer closeAndLog(client, "SMTP probe client")
-	isTLS := false
-	if _, ok := client.TLSConnectionState(); ok {
-		isTLS = true
-	}
-	if mode == "auto" && port != 465 || mode == "starttls" {
-		if ok, _ := client.Extension("STARTTLS"); ok {
-			if err := client.StartTLS(smtpTLSConfig(host)); err != nil {
-				return false
-			}
-			isTLS = true
-		} else if mode == "starttls" || settings.SMTP.Username != "" {
-			return false
-		}
-	}
-	return settings.SMTP.Username == "" || isTLS
+	return transport
 }
 
 func defaultGatewayIPv4() string {

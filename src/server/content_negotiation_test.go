@@ -33,6 +33,7 @@ func TestContentNegotiationConvertsJSONAndHTML(t *testing.T) {
 		want        string
 	}{
 		{"API JSON", "application/json", `{"ok":true,"data":{"anime":"Naruto","quote":"Believe it"}}`, "anime: Naruto\nquote: Believe it"},
+		{"API JSON with empty array", "application/json", `{"ok":true,"data":{"entries":[]}}`, "entries: []"},
 		{"SSR HTML", "text/html; charset=utf-8", "<!doctype html><html><body><h1>Anime quotes</h1><script>ignored()</script></body></html>", "Anime quotes"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

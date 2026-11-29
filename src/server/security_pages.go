@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/apimgr/anime/src/common/i18n"
 )
 
 type disclosurePolicySection struct {
@@ -14,26 +16,30 @@ type disclosurePolicySection struct {
 	Link    string
 }
 
-func disclosurePolicySections(host string) []disclosurePolicySection {
+func disclosurePolicySections(host string, languages ...string) []disclosurePolicySection {
+	language := "en"
+	if len(languages) > 0 && languages[0] != "" {
+		language = languages[0]
+	}
 	if host == "" {
-		host = "this service"
+		host = i18n.Translate(language, "info.security.policy.this_service")
 	}
 	return []disclosurePolicySection{
-		{Title: "Scope", Content: "The application served at " + host + " and its API are in scope. Other hosts in the DOMAIN list, the Tor address, and the I2P address are also in scope when published."},
-		{Title: "Out of scope", Content: "Denial of service and volumetric testing, social engineering of operators or users, physical attacks, findings in third-party services or dependencies without an exploitable path here, automated scanner output without a demonstrated impact, and missing best-practice headers on non-sensitive pages are out of scope."},
-		{Title: "Coordinated disclosure", Content: "Please report privately through /server/security and allow 90 days from the report to publish. The window ends early once a fix is released and may be extended by agreement."},
-		{Title: "Safe harbor", Content: "Good-faith research that follows this policy, avoids privacy violations and service disruption, accesses only what is needed to show the issue, and stops when it has done so is authorized. No legal action will be taken for it."},
-		{Title: "Reporting", Content: "Report a vulnerability through", Link: "/server/security"},
+		{Title: i18n.Translate(language, "info.security.policy.scope"), Content: i18n.TranslateFormat(language, "info.security.policy.scope_content", map[string]string{"host": host})},
+		{Title: i18n.Translate(language, "info.security.policy.out_of_scope"), Content: i18n.Translate(language, "info.security.policy.out_of_scope_content")},
+		{Title: i18n.Translate(language, "info.security.policy.coordinated"), Content: i18n.Translate(language, "info.security.policy.coordinated_content")},
+		{Title: i18n.Translate(language, "info.security.policy.safe_harbor"), Content: i18n.Translate(language, "info.security.policy.safe_harbor_content")},
+		{Title: i18n.Translate(language, "info.security.policy.reporting"), Content: i18n.Translate(language, "info.security.policy.reporting_content"), Link: "/server/security"},
 	}
 }
 
-func disclosurePolicyMarkdown(host string) string {
-	sections := disclosurePolicySections(host)
+func disclosurePolicyMarkdown(host string, languages ...string) string {
+	sections := disclosurePolicySections(host, languages...)
 	parts := make([]string, 0, len(sections))
 	for _, section := range sections {
 		content := section.Content
 		if section.Link != "" {
-			content += " [" + section.Link + "](" + section.Link + ")"
+			content = "[" + content + "](" + section.Link + ")"
 		}
 		parts = append(parts, "## "+section.Title+"\n\n"+content)
 	}
@@ -58,13 +64,14 @@ func (s *Server) handleSecurityPage(w http.ResponseWriter, r *http.Request) {
 		s.renderStatusError(w, r, http.StatusNotFound)
 		return
 	}
+	language := s.resolvedLanguage(r)
 	titles := map[string]string{
-		"security":        "Security",
-		"security-policy": "Disclosure policy",
-		"security-thanks": "Security acknowledgments",
+		"security":        i18n.Translate(language, "info.security.title"),
+		"security-policy": i18n.Translate(language, "info.security.disclosure_policy"),
+		"security-thanks": i18n.Translate(language, "info.security.acknowledgments"),
 	}
 	data := map[string]interface{}{
-		"Title": titles[page], "Description": "Security reporting and disclosure information for Anime Quotes.",
+		"Title": titles[page], "Description": i18n.Translate(language, "info.security.page_description"),
 		"Page": page, "ContentTemplate": "security-content", "Version": Version,
 		"SecurityExpires": time.Now().UTC().AddDate(1, 0, 0).Format(time.RFC3339),
 		"ReportURL":       s.securityReportURL(),
@@ -80,7 +87,7 @@ func (s *Server) handleSecurityPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if page == "security-policy" {
-		data["DisclosurePolicy"] = disclosurePolicySections(requestHostname(r))
+		data["DisclosurePolicy"] = disclosurePolicySections(requestHostname(r), language)
 	}
 	if page == "security-thanks" && s.database != nil && s.database.SQL != nil {
 		if entries, err := s.listSecurityThanks(r.Context()); err == nil {
@@ -129,7 +136,7 @@ func (s *Server) handleSecurityJSON(w http.ResponseWriter, r *http.Request) {
 			data.(map[string]interface{})["report_url"] = origin + "/server/contact"
 		}
 	case "/server/security/policy":
-		data = map[string]string{"policy": disclosurePolicyMarkdown(requestHostname(r))}
+		data = map[string]string{"policy": disclosurePolicyMarkdown(requestHostname(r), s.resolvedLanguage(r))}
 	case "/server/security/thanks":
 		entries := []map[string]string{}
 		if s.database != nil && s.database.SQL != nil {

@@ -243,8 +243,11 @@ func applyPreferenceCookies(w http.ResponseWriter, r *http.Request, values url.V
 
 func requestOrigin(r *http.Request) string {
 	host := resolvedRequestHost(r)
-	if torHost := strings.TrimSpace(os.Getenv("TOR_HOSTNAME")); torHost != "" && strings.EqualFold(host, torHost) {
-		return "http://" + host
+	if s := serverForRequest(r); s != nil && s.isOverlayRequest(r, "tor") {
+		return "http://" + s.torManager.OnionAddress()
+	}
+	if s := serverForRequest(r); s != nil && s.isOverlayRequest(r, "i2p") {
+		return "http://" + s.i2pManager.Status().Hostname
 	}
 	scheme := resolvedRequestScheme(r)
 	if parsedHost, port, err := net.SplitHostPort(host); err == nil {
@@ -257,6 +260,14 @@ func requestOrigin(r *http.Request) string {
 }
 
 func resolvedRequestHost(r *http.Request) string {
+	if s := serverForRequest(r); s != nil {
+		if s.isOverlayRequest(r, "tor") {
+			return s.torManager.OnionAddress()
+		}
+		if s.isOverlayRequest(r, "i2p") {
+			return s.i2pManager.Status().Hostname
+		}
+	}
 	domains := configuredDomains()
 	if trustedProxyRequest(r) {
 		for _, header := range []string{"X-Forwarded-Host", "X-Real-Host", "X-Original-Host"} {
@@ -279,12 +290,7 @@ func resolvedRequestHost(r *http.Request) string {
 }
 
 func trustedProxyRequest(r *http.Request) bool {
-	peer, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		peer = r.RemoteAddr
-	}
-	ip := net.ParseIP(peer)
-	return ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast())
+	return isTrustedProxyRequest(r)
 }
 
 func configuredDomains() []string {

@@ -1,0 +1,24 @@
+"Read-only queries for the quote collection."
+type Query {
+  "Search the quote collection."
+  quotes(
+    "Optional anime title filter."
+    anime: String
+    "Optional character name filter."
+    character: String
+    "Optional text to search in quotes."
+    q: String
+  ): [Quote!]
+  "Return a randomly selected quote."
+  randomQuote: Quote
+}
+
+"A quote from the collection."
+type Quote {
+  "The anime title associated with the quote."
+  anime: String!
+  "The character associated with the quote."
+  character: String!
+  "The quote text."
+  quote: String!
+}

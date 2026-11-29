@@ -13,7 +13,7 @@ Anime Quotes is a full-stack Go application serving anime quotes from a curated,
 
 - Random quote retrieval, full collection browsing, and search by quote text, anime, or character
 - REST API with OpenAPI documentation and a read-only GraphQL API with browser explorer
-- Companion `anime-cli` for random, list, and search operations
+- Companion `anime-cli` for random, list, search, and server health operations
 - Server-rendered, responsive web interface, preferences, consent controls, and PWA support
 - Anonymous owner-token management for MCP access and separate linked tokens per client
 - Contact and security reporting with CAPTCHA, abuse controls, encrypted report storage, and OpenPGP support
@@ -54,6 +54,7 @@ Download the matching `anime-cli` artifact from [GitHub Releases](https://github
 anime-cli --server https://YOUR_SERVER random
 anime-cli --server https://YOUR_SERVER --output json list
 anime-cli --server https://YOUR_SERVER search "fullmetal alchemist"
+anime-cli --server https://YOUR_SERVER status
 ```
 
 `--server` overrides `ANIME_SERVER_PRIMARY`, which overrides the selected CLI profile. The client uses public read-only quote routes.
@@ -76,6 +77,7 @@ Public quote reads are anonymous. MCP and token-management routes require an own
 | GET | `/api/v1/stats` | Runtime and collection statistics |
 | GET | `/api/v1/server/{about,help,privacy,terms,dpo}` | Informational content and privacy contact |
 | GET | `/api/v1/server/contact` | Contact/reporting page data |
+| POST | `/api/v1/server/reports/{name}` | Rate-limited browser CSP, NEL, and Reporting API intake; returns 204 without echoing report data |
 | GET | `/api/v1/server/security` | Security reporting metadata and disclosure links |
 | GET | `/api/v1/server/security/{policy,thanks}` | Disclosure policy and acknowledgments |
 | GET | `/api/v1/server/healthz` | Health object; HTTP 503 when unhealthy |
@@ -94,9 +96,9 @@ Public quote reads are anonymous. MCP and token-management routes require an own
 | GET | `/server/metrics`, `/api/v1/server/metrics`, `/api/metrics` | Authenticated Prometheus metrics; related Grafana and Loki routes use their matching service tokens |
 | GET | `/api/v1/{random,quotes,stats}.txt` | Plain-text responses |
 | GET | `/api/autodiscover` | CLI release metadata |
-| GET | `/cli/binaries/{file}` | Supported CLI release artifact |
+| GET | `/api/v1/cli/binaries/{file}` | Supported CLI release artifact |
 
-Direct aliases include `/api/healthz`, `/api/swagger`, `/api/graphql`, `/api/mcp`, `/mcp`, and `/graphql`. The browser pages include `/`, `/quotes`, the `/server/*` information and preference pages, `/server/contact`, `/server/security`, `/server/help/mcp`, `/server/docs/swagger`, and `/server/docs/graphql`. Token action routes and preference-sync import are POST/GET actions and are not pages. See the [API reference](docs/api.md) for response formats and authentication details.
+Direct aliases include `/api/healthz`, `/api/swagger`, `/api/graphql`, `/api/mcp`, `/mcp`, and `/graphql`. The browser pages include `/`, `/quotes`, the `/server/*` information and preference pages, `/server/contact`, `/server/security`, `/server/help/mcp`, `/server/docs/swagger`, and `/server/docs/graphql`. `/healthz` is an optional direct alias when `server.healthz.root.enabled` is true. Token action routes and preference-sync import are POST/GET actions and are not pages. See the [API reference](docs/api.md) for response formats and authentication details.
 
 ## Other
 
@@ -110,7 +112,7 @@ Direct aliases include `/api/healthz`, `/api/swagger`, `/api/graphql`, `/api/mcp
 
 The privacy page explains that search terms are sent in request URLs and may appear in request logs. Theme, language, and consent preferences are stored in first-party cookies; preferences can be saved, shared, or reset.
 
-Server-rendered pages include `/`, `/quotes`, `/server/about`, `/server/help`, `/server/help/mcp`, `/server/preferences`, `/server/preferences/tokens`, `/server/preferences/sync`, `/server/security`, `/server/security/policy`, `/server/security/thanks`, `/server/security/report/{tracking_id}`, `/server/contact`, `/server/privacy`, `/server/terms`, `/server/dpo`, `/server/docs/swagger`, and `/server/docs/graphql`. `/server/healthz` is a health endpoint, and `/server` redirects to `/server/about`.
+Server-rendered pages include `/`, `/quotes`, `/server/about`, `/server/help`, `/server/help/mcp`, `/server/preferences`, `/server/preferences/tokens`, `/server/preferences/sync`, `/server/security`, `/server/security/policy`, `/server/security/thanks`, `/server/security/report/{tracking_id}`, `/server/contact`, `/server/privacy`, `/server/terms`, `/server/dpo`, `/server/docs/swagger`, and `/server/docs/graphql`. `/server/healthz` is the canonical health endpoint, `/healthz` is an optional direct alias controlled by `server.healthz.root.enabled`, and `/server` redirects to `/server/about`.
 
 ## Development
 

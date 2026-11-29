@@ -1,0 +1,1424 @@
+{
+  "components": {
+    "schemas": {
+      "Quote": {
+        "description": "A quote from the collection.",
+        "properties": {
+          "anime": {
+            "description": "The anime title associated with the quote.",
+            "type": "string"
+          },
+          "character": {
+            "description": "The character associated with the quote.",
+            "type": "string"
+          },
+          "quote": {
+            "description": "The quote text.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "anime",
+          "character",
+          "quote"
+        ],
+        "type": "object"
+      },
+      "QuoteResponse": {
+        "description": "The quote response envelope.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Quote"
+          },
+          "ok": {
+            "const": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "data"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "BearerAuth": {
+        "description": "Authenticate with an API Bearer token.",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "Public, read-only anime quote collection.",
+    "title": "Anime Quotes API",
+    "version": "v1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Available API routes"
+          }
+        },
+        "summary": "Unversioned API route index alias"
+      }
+    },
+    "/api/autodiscover": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "API version, CLI minimum version, and available checksummed releases"
+          }
+        },
+        "summary": "Discover API and local CLI release metadata"
+      }
+    },
+    "/api/graphql": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "GraphQL result with data and optional errors"
+          }
+        },
+        "summary": "Execute a read-only GraphQL query"
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "query": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "query"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "GraphQL result with data and optional errors"
+          }
+        },
+        "summary": "Execute a read-only GraphQL query"
+      }
+    },
+    "/api/healthz": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Health response"
+          }
+        },
+        "summary": "Health endpoint alias"
+      }
+    },
+    "/api/mcp": {
+      "post": {
+        "description": "Uses the API Bearer credential and the required MCP protocol and method headers.",
+        "operationId": "mcp",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "MCP-Protocol-Version",
+            "required": true,
+            "schema": {
+              "const": "2026-07-28",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Mcp-Method",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Required for tools/call, resources/read, and prompts/get; matches the corresponding name or URI in params.",
+            "in": "header",
+            "name": "Mcp-Name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "id": {},
+                  "jsonrpc": {
+                    "const": "2.0",
+                    "type": "string"
+                  },
+                  "method": {
+                    "type": "string"
+                  },
+                  "params": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "jsonrpc",
+                  "method"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "MCP JSON-RPC response"
+          },
+          "400": {
+            "description": "Invalid request, header mismatch, or unsupported protocol version"
+          },
+          "401": {
+            "description": "A valid API Bearer token is required"
+          },
+          "403": {
+            "description": "Origin is not allowed"
+          },
+          "404": {
+            "description": "Unknown JSON-RPC method"
+          },
+          "405": {
+            "description": "Only POST is supported"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "MCP Streamable HTTP endpoint"
+      }
+    },
+    "/api/metrics": {
+      "get": {
+        "description": "Metrics endpoints use the configured service-specific credential or the explicit unauthenticated setting.",
+        "responses": {
+          "200": {
+            "description": "Metrics data"
+          },
+          "401": {
+            "description": "Valid service credential required"
+          }
+        },
+        "summary": "Authenticated metrics endpoint",
+        "x-mounted-when": "server.metrics.enabled (unversioned alias)"
+      }
+    },
+    "/api/metrics/grafana": {
+      "get": {
+        "description": "Metrics endpoints use the configured service-specific credential or the explicit unauthenticated setting.",
+        "responses": {
+          "200": {
+            "description": "Metrics data"
+          },
+          "401": {
+            "description": "Valid service credential required"
+          }
+        },
+        "summary": "Authenticated metrics endpoint",
+        "x-mounted-when": "server.metrics.enabled (unversioned alias)"
+      }
+    },
+    "/api/metrics/loki": {
+      "get": {
+        "description": "Metrics endpoints use the configured service-specific credential or the explicit unauthenticated setting.",
+        "responses": {
+          "200": {
+            "description": "Metrics data"
+          },
+          "401": {
+            "description": "Valid service credential required"
+          }
+        },
+        "summary": "Authenticated metrics endpoint",
+        "x-mounted-when": "server.metrics.enabled (unversioned alias)"
+      }
+    },
+    "/api/metrics/prometheus": {
+      "get": {
+        "description": "Metrics endpoints use the configured service-specific credential or the explicit unauthenticated setting.",
+        "responses": {
+          "200": {
+            "description": "Metrics data"
+          },
+          "401": {
+            "description": "Valid service credential required"
+          }
+        },
+        "summary": "Authenticated metrics endpoint",
+        "x-mounted-when": "server.metrics.enabled (unversioned alias)"
+      }
+    },
+    "/api/swagger": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "OpenAPI 3.1 document"
+          }
+        },
+        "summary": "OpenAPI JSON alias"
+      }
+    },
+    "/api/v1": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Available API routes"
+          }
+        },
+        "summary": "API route index"
+      }
+    },
+    "/api/v1/cli/binaries/{file}": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Checksum-verified CLI release artifact"
+          },
+          "404": {
+            "description": "Artifact is unavailable"
+          }
+        },
+        "summary": "Download a locally provisioned CLI release artifact"
+      }
+    },
+    "/api/v1/quotes": {
+      "get": {
+        "operationId": "listQuotes",
+        "parameters": [
+          {
+            "description": "Optional text search.",
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "maxLength": 256,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional anime title filter.",
+            "in": "query",
+            "name": "anime",
+            "schema": {
+              "maxLength": 256,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional character name filter.",
+            "in": "query",
+            "name": "character",
+            "schema": {
+              "maxLength": 256,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON response envelope containing matching quotes"
+          }
+        },
+        "summary": "List and search quotes",
+        "x-mcp-enabled": true
+      }
+    },
+    "/api/v1/quotes.txt": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Plain text response"
+          }
+        },
+        "summary": "All quotes as plain text"
+      }
+    },
+    "/api/v1/random": {
+      "get": {
+        "operationId": "getRandomQuote",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuoteResponse"
+                }
+              }
+            },
+            "description": "JSON response envelope"
+          }
+        },
+        "summary": "Get a random quote",
+        "x-mcp-enabled": true
+      }
+    },
+    "/api/v1/random.txt": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Plain text response"
+          }
+        },
+        "summary": "Random quote as plain text"
+      }
+    },
+    "/api/v1/server/about": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "About information"
+          }
+        },
+        "summary": "About the service"
+      }
+    },
+    "/api/v1/server/auth/check": {
+      "get": {
+        "description": "Machine-only, side-effect-free validation of an operator or owner Bearer token.",
+        "responses": {
+          "200": {
+            "description": "Token kind: operator or owner"
+          },
+          "401": {
+            "description": "A valid Bearer token is required"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Check a Bearer token"
+      }
+    },
+    "/api/v1/server/contact": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Report types, field definitions, and CAPTCHA challenge"
+          }
+        },
+        "summary": "Contact report form"
+      },
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Review confirmation or tracking ID"
+          },
+          "400": {
+            "description": "Field validation failed"
+          }
+        },
+        "summary": "Submit a contact report"
+      }
+    },
+    "/api/v1/server/dpo": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "DPO and privacy contact information"
+          }
+        },
+        "summary": "Data protection officer contact"
+      }
+    },
+    "/api/v1/server/graphql": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "GraphQL result with data and optional errors"
+          }
+        },
+        "summary": "Execute a read-only GraphQL query"
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "query": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "query"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "GraphQL result with data and optional errors"
+          }
+        },
+        "summary": "Execute a read-only GraphQL query"
+      }
+    },
+    "/api/v1/server/healthz": {
+      "get": {
+        "operationId": "getHealth",
+        "responses": {
+          "200": {
+            "description": "Healthy service and build information"
+          },
+          "503": {
+            "description": "Service is unhealthy"
+          }
+        },
+        "summary": "Health status",
+        "x-mcp-enabled": true
+      }
+    },
+    "/api/v1/server/healthz.txt": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Plain text response"
+          }
+        },
+        "summary": "Health as plain text"
+      }
+    },
+    "/api/v1/server/help": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Help information"
+          }
+        },
+        "summary": "API usage guidance"
+      }
+    },
+    "/api/v1/server/help/mcp": {
+      "get": {
+        "operationId": "getMCPHelp",
+        "responses": {
+          "200": {
+            "description": "MCP help document"
+          }
+        },
+        "summary": "MCP connection guide and live tool list"
+      }
+    },
+    "/api/v1/server/mcp": {
+      "post": {
+        "description": "Uses the API Bearer credential and the required MCP protocol and method headers.",
+        "operationId": "mcp",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "MCP-Protocol-Version",
+            "required": true,
+            "schema": {
+              "const": "2026-07-28",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Mcp-Method",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Required for tools/call, resources/read, and prompts/get; matches the corresponding name or URI in params.",
+            "in": "header",
+            "name": "Mcp-Name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "id": {},
+                  "jsonrpc": {
+                    "const": "2.0",
+                    "type": "string"
+                  },
+                  "method": {
+                    "type": "string"
+                  },
+                  "params": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "jsonrpc",
+                  "method"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "MCP JSON-RPC response"
+          },
+          "400": {
+            "description": "Invalid request, header mismatch, or unsupported protocol version"
+          },
+          "401": {
+            "description": "A valid API Bearer token is required"
+          },
+          "403": {
+            "description": "Origin is not allowed"
+          },
+          "404": {
+            "description": "Unknown JSON-RPC method"
+          },
+          "405": {
+            "description": "Only POST is supported"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "MCP Streamable HTTP endpoint"
+      }
+    },
+    "/api/v1/server/metrics": {
+      "get": {
+        "description": "Metrics endpoints use the configured service-specific credential or the explicit unauthenticated setting.",
+        "responses": {
+          "200": {
+            "description": "Metrics data"
+          },
+          "401": {
+            "description": "Valid service credential required"
+          }
+        },
+        "summary": "Authenticated metrics endpoint",
+        "x-mounted-when": "server.metrics.enabled"
+      }
+    },
+    "/api/v1/server/metrics/grafana": {
+      "get": {
+        "description": "Metrics endpoints use the configured service-specific credential or the explicit unauthenticated setting.",
+        "responses": {
+          "200": {
+            "description": "Metrics data"
+          },
+          "401": {
+            "description": "Valid service credential required"
+          }
+        },
+        "summary": "Authenticated metrics endpoint",
+        "x-mounted-when": "server.metrics.enabled"
+      }
+    },
+    "/api/v1/server/metrics/loki": {
+      "get": {
+        "description": "Metrics endpoints use the configured service-specific credential or the explicit unauthenticated setting.",
+        "responses": {
+          "200": {
+            "description": "Metrics data"
+          },
+          "401": {
+            "description": "Valid service credential required"
+          }
+        },
+        "summary": "Authenticated metrics endpoint",
+        "x-mounted-when": "server.metrics.enabled"
+      }
+    },
+    "/api/v1/server/metrics/prometheus": {
+      "get": {
+        "description": "Metrics endpoints use the configured service-specific credential or the explicit unauthenticated setting.",
+        "responses": {
+          "200": {
+            "description": "Metrics data"
+          },
+          "401": {
+            "description": "Valid service credential required"
+          }
+        },
+        "summary": "Authenticated metrics endpoint",
+        "x-mounted-when": "server.metrics.enabled"
+      }
+    },
+    "/api/v1/server/preferences": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Effective theme and language preferences"
+          }
+        },
+        "summary": "Read browser preferences"
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "lang": {
+                    "type": "string"
+                  },
+                  "theme": {
+                    "enum": [
+                      "dark",
+                      "light",
+                      "auto"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Applied and ignored preference names"
+          },
+          "400": {
+            "description": "No valid preference values supplied"
+          }
+        },
+        "summary": "Save browser preferences"
+      }
+    },
+    "/api/v1/server/preferences/sync": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Effective preferences, share URL, and share code"
+          }
+        },
+        "summary": "Export browser preferences"
+      }
+    },
+    "/api/v1/server/preferences/sync/import": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "code",
+            "schema": {
+              "maxLength": 2048,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Applied and ignored preference names"
+          }
+        },
+        "summary": "Import shared browser preferences"
+      }
+    },
+    "/api/v1/server/preferences/tokens": {
+      "get": {
+        "operationId": "listOwnerTokens",
+        "responses": {
+          "200": {
+            "description": "Masked token metadata"
+          },
+          "401": {
+            "description": "Primary owner token required"
+          },
+          "403": {
+            "description": "Linked tokens cannot manage tokens"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List owner tokens with a primary token"
+      },
+      "post": {
+        "operationId": "createLinkedToken",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "expiry": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "New linked token and metadata"
+          },
+          "403": {
+            "description": "Primary owner token required"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Create a linked owner token"
+      }
+    },
+    "/api/v1/server/preferences/tokens/primary": {
+      "delete": {
+        "operationId": "revokeOwner",
+        "responses": {
+          "204": {
+            "description": "Owner and tokens deleted"
+          },
+          "400": {
+            "description": "Primary-token confirmation did not match"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Delete the anonymous owner and all its tokens"
+      },
+      "post": {
+        "operationId": "issueOwnerToken",
+        "responses": {
+          "201": {
+            "description": "Owner token, returned once for issuance"
+          },
+          "409": {
+            "description": "A valid token is already present"
+          }
+        },
+        "summary": "Issue a new primary owner token"
+      }
+    },
+    "/api/v1/server/preferences/tokens/primary/reveal": {
+      "post": {
+        "operationId": "revealPrimaryToken",
+        "responses": {
+          "200": {
+            "description": "Decrypted primary token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Reveal the primary token"
+      }
+    },
+    "/api/v1/server/preferences/tokens/primary/rotate": {
+      "post": {
+        "operationId": "rotatePrimaryToken",
+        "responses": {
+          "200": {
+            "description": "Replacement token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Rotate the primary token in place"
+      }
+    },
+    "/api/v1/server/preferences/tokens/{id}": {
+      "delete": {
+        "operationId": "revokeLinkedToken",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Token revoked"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Revoke a linked token"
+      },
+      "patch": {
+        "operationId": "updateLinkedToken",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated linked token metadata"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Rename or change linked-token expiry"
+      }
+    },
+    "/api/v1/server/preferences/tokens/{id}/reveal": {
+      "post": {
+        "operationId": "revealLinkedToken",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Decrypted linked token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Reveal a linked token"
+      }
+    },
+    "/api/v1/server/preferences/tokens/{id}/rotate": {
+      "post": {
+        "operationId": "rotateLinkedToken",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Replacement linked token"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Rotate a linked token in place"
+      }
+    },
+    "/api/v1/server/privacy": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Privacy information"
+          }
+        },
+        "summary": "Privacy information"
+      }
+    },
+    "/api/v1/server/reports/{name}": {
+      "post": {
+        "description": "Accepts CSP and Reporting API reports without authentication. Report contents are sanitized and never returned.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "enum": [
+                "csp",
+                "nel",
+                "default"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/csp-report": {
+              "schema": {
+                "type": "object"
+              }
+            },
+            "application/reports+json": {
+              "schema": {
+                "items": {
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Report accepted"
+          },
+          "400": {
+            "description": "Invalid report"
+          },
+          "413": {
+            "description": "Report too large"
+          },
+          "415": {
+            "description": "Unsupported media type"
+          }
+        },
+        "summary": "Receive browser security reports"
+      }
+    },
+    "/api/v1/server/security": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Security contacts, expiry, and policy links"
+          }
+        },
+        "summary": "Security reporting details"
+      }
+    },
+    "/api/v1/server/security/policy": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Disclosure policy Markdown"
+          }
+        },
+        "summary": "Security disclosure policy"
+      }
+    },
+    "/api/v1/server/security/thanks": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Credited researchers"
+          }
+        },
+        "summary": "Security acknowledgments"
+      }
+    },
+    "/api/v1/server/swagger": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "OpenAPI 3.1 document"
+          }
+        },
+        "summary": "OpenAPI JSON"
+      }
+    },
+    "/api/v1/server/terms": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Terms information"
+          }
+        },
+        "summary": "Service terms"
+      }
+    },
+    "/api/v1/stats": {
+      "get": {
+        "operationId": "getStats",
+        "responses": {
+          "200": {
+            "description": "Statistics response envelope"
+          }
+        },
+        "summary": "Runtime and collection statistics",
+        "x-mcp-enabled": true
+      }
+    },
+    "/api/v1/stats.txt": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Plain text response"
+          }
+        },
+        "summary": "Statistics as plain text"
+      }
+    },
+    "/graphql": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "GraphQL result with data and optional errors"
+          }
+        },
+        "summary": "Execute a read-only GraphQL query"
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "query": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "query"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "GraphQL result with data and optional errors"
+          }
+        },
+        "summary": "Execute a read-only GraphQL query"
+      }
+    },
+    "/mcp": {
+      "post": {
+        "description": "Uses the API Bearer credential and the required MCP protocol and method headers.",
+        "operationId": "mcp",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "MCP-Protocol-Version",
+            "required": true,
+            "schema": {
+              "const": "2026-07-28",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Mcp-Method",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Required for tools/call, resources/read, and prompts/get; matches the corresponding name or URI in params.",
+            "in": "header",
+            "name": "Mcp-Name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "id": {},
+                  "jsonrpc": {
+                    "const": "2.0",
+                    "type": "string"
+                  },
+                  "method": {
+                    "type": "string"
+                  },
+                  "params": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "jsonrpc",
+                  "method"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "MCP JSON-RPC response"
+          },
+          "400": {
+            "description": "Invalid request, header mismatch, or unsupported protocol version"
+          },
+          "401": {
+            "description": "A valid API Bearer token is required"
+          },
+          "403": {
+            "description": "Origin is not allowed"
+          },
+          "404": {
+            "description": "Unknown JSON-RPC method"
+          },
+          "405": {
+            "description": "Only POST is supported"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "MCP Streamable HTTP endpoint"
+      }
+    },
+    "/metrics": {
+      "get": {
+        "description": "Requires server.metrics.root.enabled and the configured service credential or explicit unauthenticated access.",
+        "responses": {
+          "200": {
+            "description": "Metrics data"
+          },
+          "401": {
+            "description": "Valid service credential required"
+          }
+        },
+        "summary": "Root metrics endpoint",
+        "x-mounted-when": "server.metrics.enabled \u0026\u0026 server.metrics.root.enabled"
+      }
+    },
+    "/metrics/grafana": {
+      "get": {
+        "description": "Requires server.metrics.root.enabled and the configured service credential or explicit unauthenticated access.",
+        "responses": {
+          "200": {
+            "description": "Metrics data"
+          },
+          "401": {
+            "description": "Valid service credential required"
+          }
+        },
+        "summary": "Root metrics endpoint",
+        "x-mounted-when": "server.metrics.enabled \u0026\u0026 server.metrics.root.enabled"
+      }
+    },
+    "/metrics/loki": {
+      "get": {
+        "description": "Requires server.metrics.root.enabled and the configured service credential or explicit unauthenticated access.",
+        "responses": {
+          "200": {
+            "description": "Metrics data"
+          },
+          "401": {
+            "description": "Valid service credential required"
+          }
+        },
+        "summary": "Root metrics endpoint",
+        "x-mounted-when": "server.metrics.enabled \u0026\u0026 server.metrics.root.enabled"
+      }
+    },
+    "/metrics/prometheus": {
+      "get": {
+        "description": "Requires server.metrics.root.enabled and the configured service credential or explicit unauthenticated access.",
+        "responses": {
+          "200": {
+            "description": "Metrics data"
+          },
+          "401": {
+            "description": "Valid service credential required"
+          }
+        },
+        "summary": "Root metrics endpoint",
+        "x-mounted-when": "server.metrics.enabled \u0026\u0026 server.metrics.root.enabled"
+      }
+    },
+    "/server/metrics": {
+      "get": {
+        "description": "Metrics endpoints use the configured service-specific credential or the explicit unauthenticated setting.",
+        "responses": {
+          "200": {
+            "description": "Metrics data"
+          },
+          "401": {
+            "description": "Valid service credential required"
+          }
+        },
+        "summary": "Authenticated metrics endpoint",
+        "x-mounted-when": "server.metrics.enabled"
+      }
+    },
+    "/server/metrics/grafana": {
+      "get": {
+        "description": "Metrics endpoints use the configured service-specific credential or the explicit unauthenticated setting.",
+        "responses": {
+          "200": {
+            "description": "Metrics data"
+          },
+          "401": {
+            "description": "Valid service credential required"
+          }
+        },
+        "summary": "Authenticated metrics endpoint",
+        "x-mounted-when": "server.metrics.enabled"
+      }
+    },
+    "/server/metrics/loki": {
+      "get": {
+        "description": "Metrics endpoints use the configured service-specific credential or the explicit unauthenticated setting.",
+        "responses": {
+          "200": {
+            "description": "Metrics data"
+          },
+          "401": {
+            "description": "Valid service credential required"
+          }
+        },
+        "summary": "Authenticated metrics endpoint",
+        "x-mounted-when": "server.metrics.enabled"
+      }
+    },
+    "/server/metrics/prometheus": {
+      "get": {
+        "description": "Metrics endpoints use the configured service-specific credential or the explicit unauthenticated setting.",
+        "responses": {
+          "200": {
+            "description": "Metrics data"
+          },
+          "401": {
+            "description": "Valid service credential required"
+          }
+        },
+        "summary": "Authenticated metrics endpoint",
+        "x-mounted-when": "server.metrics.enabled"
+      }
+    }
+  }
+}

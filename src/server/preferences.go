@@ -8,7 +8,6 @@ import (
 	"errors"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -247,19 +246,23 @@ func appPreferences(r *http.Request) map[string]string {
 }
 
 func preferenceCookie(r *http.Request, name, value string) *http.Cookie {
-	return &http.Cookie{Name: name, Value: value, Path: "/", MaxAge: 31536000, Expires: time.Now().AddDate(1, 0, 0), SameSite: http.SameSiteLaxMode, Secure: resolvedRequestScheme(r) == "https"}
+	secure := resolvedRequestScheme(r) == "https"
+	if s := serverForRequest(r); s != nil && s.isOverlayRequest(r, "tor") {
+		secure = true
+	}
+	return &http.Cookie{Name: name, Value: value, Path: "/", MaxAge: 31536000, Expires: time.Now().AddDate(1, 0, 0), SameSite: http.SameSiteLaxMode, Secure: secure}
 }
 
 func resolvedRequestScheme(r *http.Request) string {
+	if s := serverForRequest(r); s != nil {
+		if s.isOverlayRequest(r, "tor") || s.isOverlayRequest(r, "i2p") {
+			return "http"
+		}
+	}
 	if r.TLS != nil {
 		return "https"
 	}
-	peer, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		peer = r.RemoteAddr
-	}
-	ip := net.ParseIP(peer)
-	if ip == nil || (!ip.IsLoopback() && !ip.IsPrivate() && !ip.IsLinkLocalUnicast()) {
+	if !trustedProxyRequest(r) {
 		return "http"
 	}
 	for _, value := range []string{r.Header.Get("X-Forwarded-Proto"), r.Header.Get("X-Forwarded-Ssl"), r.Header.Get("X-Url-Scheme")} {

@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -147,5 +149,53 @@ func TestDownloadRejectsInvalidAssetsAndChecksums(t *testing.T) {
 	}
 	if err := VerifyChecksum(file, strings.Repeat("0", 64)); err == nil {
 		t.Fatal("wrong checksum accepted")
+	}
+}
+
+func TestApplyStagedRejectsTamperedBinaryAndMetadata(t *testing.T) {
+	officialBinary := []byte("official signed release asset")
+	officialHash := sha256.Sum256(officialBinary)
+	checksumBody := hex.EncodeToString(officialHash[:]) + "  " + BinaryName(runtime.GOOS, runtime.GOARCH) + "\n"
+	var releaseServer *httptest.Server
+	releaseServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/apimgr/anime/releases/tags/v2.0.0":
+			_, _ = fmt.Fprintf(w, `{"tag_name":"v2.0.0","assets":[{"name":"sha256.txt","browser_download_url":%q}]}`, releaseServer.URL+"/checksums")
+		case "/checksums":
+			_, _ = w.Write([]byte(checksumBody))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer releaseServer.Close()
+
+	dataDir := t.TempDir()
+	updateDir := filepath.Join(dataDir, "update")
+	if err := os.Mkdir(updateDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	malicious := []byte("attacker controlled binary")
+	maliciousHash := sha256.Sum256(malicious)
+	if err := os.WriteFile(filepath.Join(updateDir, projectName+".new"), malicious, 0700); err != nil {
+		t.Fatal(err)
+	}
+	metadata, err := json.Marshal(stagedUpdate{Version: "v2.0.0", SHA256: hex.EncodeToString(maliciousHash[:]), AssetName: BinaryName(runtime.GOOS, runtime.GOARCH), Channel: "stable"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(updateDir, projectName+".new.json"), metadata, 0600); err != nil {
+		t.Fatal(err)
+	}
+	currentPath := filepath.Join(dataDir, projectName)
+	if err := os.WriteFile(currentPath, []byte("existing root executable"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	client := &Client{APIBase: releaseServer.URL + "/repos/apimgr/anime", HTTP: releaseServer.Client(), AllowHTTP: true}
+	if applied, err := ApplyStaged(dataDir, "v1.0.0", currentPath, nil, client); err == nil || applied {
+		t.Fatalf("tampered staged update applied=%t err=%v", applied, err)
+	}
+	current, err := os.ReadFile(currentPath)
+	if err != nil || string(current) != "existing root executable" {
+		t.Fatalf("root executable changed to %q err=%v", current, err)
 	}
 }

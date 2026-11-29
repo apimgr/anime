@@ -281,7 +281,7 @@ func Validate() error {
 	englishKeys := make(map[string]struct{})
 	flattenKeys("", locales["en"], englishKeys)
 	for key := range englishKeys {
-		if strings.HasPrefix(key, "plurals.") {
+		if isPluralMessageKey(locales["en"], key) {
 			if err := validatePluralKey("en", key); err != nil {
 				return err
 			}
@@ -300,7 +300,7 @@ func Validate() error {
 			if _, ok := keys[key]; !ok {
 				return fmt.Errorf("locale %s is missing key %s", language, key)
 			}
-			if strings.HasPrefix(key, "plurals.") {
+			if isPluralMessageKey(locales["en"], key) {
 				if err := validatePluralKey(language, key); err != nil {
 					return err
 				}
@@ -422,7 +422,7 @@ func flattenKeys(prefix string, values map[string]interface{}, output map[string
 			path = prefix + "." + key
 		}
 		if child, ok := values[key].(map[string]interface{}); ok {
-			if prefix == "plurals" {
+			if isPluralForms(child) {
 				output[path] = struct{}{}
 				continue
 			}
@@ -431,4 +431,24 @@ func flattenKeys(prefix string, values map[string]interface{}, output map[string
 			output[path] = struct{}{}
 		}
 	}
+}
+
+func isPluralMessageKey(values map[string]interface{}, key string) bool {
+	value, _ := lookupValue(values, key)
+	forms, ok := value.(map[string]interface{})
+	return ok && isPluralForms(forms)
+}
+
+func isPluralForms(forms map[string]interface{}) bool {
+	if len(forms) == 0 {
+		return false
+	}
+	for category := range forms {
+		switch category {
+		case "zero", "one", "two", "few", "many", "other":
+		default:
+			return false
+		}
+	}
+	return true
 }

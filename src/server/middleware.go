@@ -93,6 +93,7 @@ const (
 // securityHeadersMiddleware adds security headers to all responses
 func (s *Server) securityHeadersMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Build", assetStamp())
 		// Security headers
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -202,11 +203,21 @@ func apiRateLimitMiddleware(onLimit ...http.HandlerFunc) func(http.Handler) http
 }
 
 func rateLimitByIP(requestLimit int, onLimit ...http.HandlerFunc) func(http.Handler) http.Handler {
+	return rateLimitByIPWindow(requestLimit, time.Second, onLimit...)
+}
+
+func rateLimitByIPWindow(requestLimit int, window time.Duration, onLimit ...http.HandlerFunc) func(http.Handler) http.Handler {
+	if requestLimit < 1 {
+		requestLimit = 1
+	}
+	if window <= 0 {
+		window = time.Minute
+	}
 	options := []httprate.Option{httprate.WithKeyFuncs(httprate.KeyByIP)}
 	if len(onLimit) > 0 {
 		options = append(options, httprate.WithLimitHandler(onLimit[0]))
 	}
-	return httprate.Limit(requestLimit, time.Second, options...)
+	return httprate.Limit(requestLimit, window, options...)
 }
 
 // recoverMiddleware recovers from panics and logs them

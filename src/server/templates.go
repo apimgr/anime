@@ -7,15 +7,20 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"io"
+	"log"
 	"mime"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/apimgr/anime/src/common/i18n"
 	"github.com/apimgr/anime/src/config"
+	"github.com/apimgr/anime/src/paths"
 )
 
 // Embed static files and templates
@@ -90,6 +95,16 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, data map[str
 
 func (s *Server) renderPageWithStatus(w http.ResponseWriter, r *http.Request, data map[string]interface{}, status int) error {
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Add("Vary", "Accept-Language")
+	if status >= 200 && status < 300 && r.Method == http.MethodGet && r.URL.RawQuery == "" && offlineCacheablePage(r.URL.Path) && offlineCacheCookiesAllowed(r) {
+		language := s.resolvedLanguage(r)
+		cacheKey := offlineCachePreferenceKey(r, resolvedTheme(r, s.cfg.WebUI.Theme), language)
+		w.Header().Set("X-Offline-Cache", "public")
+		w.Header().Set("X-Offline-Cache-Key", cacheKey)
+		w.Header().Set("X-Offline-Language", language)
+		w.Header().Set("X-Offline-Direction", i18n.Direction(language))
+		data["OfflineCacheKey"] = cacheKey
+	}
 	stamp := assetStamp()
 	if current, err := r.Cookie("anime_build"); err == nil && current.Value != stamp && status >= 200 && status < 300 && r.Method != http.MethodHead && versionPurgeEligible(r) {
 		w.Header().Set("Clear-Site-Data", `"cache", "storage"`)
@@ -110,6 +125,48 @@ func (s *Server) renderPageWithStatus(w http.ResponseWriter, r *http.Request, da
 	return err
 }
 
+func offlineCacheablePage(path string) bool {
+	switch path {
+	case "/", "/server/about", "/server/help", "/server/help/mcp", "/server/privacy", "/server/terms", "/server/dpo", "/server/docs/swagger", "/server/security/policy", "/server/security/thanks":
+		return true
+	default:
+		return false
+	}
+}
+
+func offlineCacheCookiesAllowed(r *http.Request) bool {
+	for _, cookie := range r.Cookies() {
+		switch cookie.Name {
+		case "anime_build", "theme", "lang", "cookie_consent", "ccpa_opt_out":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func offlineCachePreferenceKey(r *http.Request, theme, language string) string {
+	preferences := strings.Join([]string{
+		rawPreferenceCookie(r, "theme"),
+		theme,
+		rawPreferenceCookie(r, "lang"),
+		language,
+		r.Header.Get("Accept-Language"),
+		rawPreferenceCookie(r, "cookie_consent"),
+		rawPreferenceCookie(r, "ccpa_opt_out"),
+	}, "\x00")
+	digest := sha256.Sum256([]byte(preferences))
+	return fmt.Sprintf("%x", digest[:])
+}
+
+func rawPreferenceCookie(r *http.Request, name string) string {
+	cookie, err := r.Cookie(name)
+	if err != nil {
+		return ""
+	}
+	return cookie.Value
+}
+
 func versionPurgeEligible(r *http.Request) bool {
 	dest, mode := r.Header.Get("Sec-Fetch-Dest"), r.Header.Get("Sec-Fetch-Mode")
 	return (dest == "" && mode == "") || (dest == "document" && mode == "navigate")
@@ -118,6 +175,7 @@ func versionPurgeEligible(r *http.Request) bool {
 func (s *Server) renderPageBody(r *http.Request, data map[string]interface{}) ([]byte, error) {
 	theme := resolvedTheme(r, s.cfg.WebUI.Theme)
 	language := s.resolvedLanguage(r)
+	data["BuildStamp"] = assetStamp()
 	data["Lang"] = language
 	data["LanguageName"] = languageNativeName(language)
 	data["Dir"] = i18n.Direction(language)
@@ -127,12 +185,9 @@ func (s *Server) renderPageBody(r *http.Request, data map[string]interface{}) ([
 	data["BrandingTagline"] = s.cfg.Server.Branding.Tagline
 	data["BrandingDescription"] = s.cfg.Server.Branding.Description
 	data["BrandingLogo"] = s.cfg.Server.Branding.Logo
-	publicPage := isPublicIndexRoute(r.URL.Path)
-	if publicPage {
-		data["OperatorHeader"] = s.operatorHTML(r, "header")
-		data["OperatorFooter"] = s.operatorHTML(r, "footer")
-		data["FooterContentConfigured"] = s.operatorContentConfigured(r, "footer")
-	}
+	data["OperatorHeader"] = s.operatorHTML(r, "header")
+	data["OperatorFooter"] = s.operatorHTML(r, "footer")
+	data["FooterContentConfigured"] = s.operatorContentConfigured(r, "footer")
 	data["OperatorAbout"] = s.operatorHTML(r, "about")
 	data["OperatorPrivacy"] = s.operatorHTML(r, "privacy")
 	data["OperatorTerms"] = s.operatorHTML(r, "terms")
@@ -358,6 +413,71 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	} else {
 		w.Header().Set("Cache-Control", "no-cache")
 	}
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(content)
+	}
+}
+
+func (s *Server) handleConfigAsset(w http.ResponseWriter, r *http.Request) {
+	configDir := strings.TrimSpace(s.cfg.ConfigDir)
+	if configDir == "" {
+		configDir = paths.ResolveDefaultDirectories("anime").Config
+	}
+	assetRoot := filepath.Join(configDir, "assets")
+	relative := filepath.Clean(filepath.FromSlash(strings.TrimPrefix(r.URL.Path, "/assets/")))
+	if relative == "." || relative == ".." || filepath.IsAbs(relative) || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		http.NotFound(w, r)
+		return
+	}
+	root, err := filepath.EvalSymlinks(assetRoot)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	target, err := filepath.EvalSymlinks(filepath.Join(assetRoot, relative))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	contained, err := filepath.Rel(root, target)
+	if err != nil || contained == ".." || strings.HasPrefix(contained, ".."+string(filepath.Separator)) {
+		http.NotFound(w, r)
+		return
+	}
+	file, err := os.Open(target)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer func() {
+		if err := file.Close(); err != nil {
+			log.Printf("config asset close failed: %v", err)
+		}
+	}()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		http.NotFound(w, r)
+		return
+	}
+	content, err := io.ReadAll(io.LimitReader(file, (16<<20)+1))
+	if err != nil || len(content) > 16<<20 {
+		http.Error(w, "asset unavailable", http.StatusInternalServerError)
+		return
+	}
+	digest := sha256.Sum256(content)
+	etag := fmt.Sprintf(`"%x"`, digest[:])
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Cache-Control", "no-cache")
+	contentType := mime.TypeByExtension(filepath.Ext(target))
+	if contentType == "" {
+		contentType = http.DetectContentType(content)
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if r.Header.Get("If-None-Match") == etag {
 		w.WriteHeader(http.StatusNotModified)
 		return

@@ -104,6 +104,12 @@ func TestIsRunningInContainer(t *testing.T) {
 	got := IsRunningInContainer()
 
 	want := false
+	if isSystemServiceContext() {
+		if got {
+			t.Error("system service context must not be treated as an application container")
+		}
+		return
+	}
 	for _, marker := range []string{"/.dockerenv", "/run/.containerenv", "/dev/lxc"} {
 		if _, err := os.Stat(marker); err == nil {
 			want = true
@@ -123,6 +129,39 @@ func TestIsRunningInContainer(t *testing.T) {
 	}
 }
 
+func TestServiceManagerContextOverridesContainerMarkers(t *testing.T) {
+	t.Setenv("INVOCATION_ID", "test-unit")
+	if IsRunningInContainer() {
+		t.Fatal("systemd service context was treated as an application container")
+	}
+}
+
+func TestSystemContainerUsesHostPaths(t *testing.T) {
+	tests := []struct {
+		name        string
+		container   string
+		process     string
+		lxcMarker   bool
+		systemd     bool
+		openrc      bool
+		wantHostDir bool
+	}{
+		{name: "Incus systemd", container: "lxc", process: "systemd", lxcMarker: true, systemd: true, wantHostDir: true},
+		{name: "Incus OpenRC", container: "lxc", process: "init", lxcMarker: true, openrc: true, wantHostDir: true},
+		{name: "application container with systemd", container: "docker", process: "systemd", systemd: true},
+		{name: "systemd without container marker", process: "systemd", systemd: true},
+		{name: "LXC without init manager", container: "lxc", process: "tini", lxcMarker: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := systemContainerUsesHostPaths(test.container, test.process, test.lxcMarker, test.systemd, test.openrc)
+			if got != test.wantHostDir {
+				t.Fatalf("systemContainerUsesHostPaths() = %v, want %v", got, test.wantHostDir)
+			}
+		})
+	}
+}
+
 func TestGetBackupDir(t *testing.T) {
 	got := GetBackupDir("anime")
 	want := ResolveDefaultDirectories("anime").Backup
@@ -133,11 +172,11 @@ func TestGetBackupDir(t *testing.T) {
 
 func TestResolveDefaultDirectoriesByPlatform(t *testing.T) {
 	linux := resolveDirectories("linux", true, false, "/home/test", "", "", "", "anime")
-	if linux.Config != "/etc/apimgr/anime" || linux.Data != "/var/lib/apimgr/anime" || linux.Cache != "/var/cache/apimgr/anime" || linux.Logs != "/var/log/apimgr/anime" {
+	if linux.Config != "/etc/apimgr/anime" || linux.Data != "/var/lib/apimgr/anime" || linux.Cache != "/var/cache/apimgr/anime" || linux.Logs != "/var/log/apimgr/anime" || linux.PID != "/var/run/apimgr/anime/anime.pid" {
 		t.Fatalf("unexpected Linux system directories: %#v", linux)
 	}
 	bsd := resolveDirectories("freebsd", true, false, "/home/test", "", "", "", "anime")
-	if bsd.Config != "/usr/local/etc/apimgr/anime" || bsd.Data != "/var/db/apimgr/anime" {
+	if bsd.Config != "/usr/local/etc/apimgr/anime" || bsd.Data != "/var/db/apimgr/anime" || bsd.PID != "/var/run/apimgr/anime/anime.pid" {
 		t.Fatalf("unexpected BSD system directories: %#v", bsd)
 	}
 	macos := resolveDirectories("darwin", false, false, "/Users/test", "", "", "", "anime")
@@ -147,5 +186,67 @@ func TestResolveDefaultDirectoriesByPlatform(t *testing.T) {
 	container := resolveDirectories("linux", true, true, "/root", "", "", "", "anime")
 	if container.Config != "/config/anime" || container.DB != "/data/db/sqlite" || container.Logs != "/data/log/anime" {
 		t.Fatalf("unexpected container directories: %#v", container)
+	}
+}
+
+func TestSafeDirPathPreservesAbsoluteAndRejectsTraversal(t *testing.T) {
+	cwd := filepath.Join(string(os.PathSeparator), "work", "project")
+	absolute := filepath.Join(string(os.PathSeparator), "srv", "anime data")
+	got, err := SafeDirPath(absolute, cwd)
+	if err != nil || got != absolute {
+		t.Fatalf("SafeDirPath(%q)=%q err=%v", absolute, got, err)
+	}
+	if _, err := SafeDirPath("../outside", cwd); err == nil {
+		t.Fatal("parent traversal accepted")
+	}
+	if _, err := SafeDirPath("bad\x00path", cwd); err == nil {
+		t.Fatal("NUL accepted")
+	}
+	if _, err := SafeDirPath("bad\npath", cwd); err == nil {
+		t.Fatal("control character accepted")
+	}
+}
+
+func TestValidateRuntimeDirectoriesRejectsUnsafePaths(t *testing.T) {
+	cwd := filepath.Join(string(os.PathSeparator), "work", "project")
+	valid := Directories{Config: filepath.Join(cwd, "config"), Data: filepath.Join(cwd, "data"), Cache: filepath.Join(cwd, "cache"), Logs: filepath.Join(cwd, "logs"), Backup: filepath.Join(cwd, "backup"), DB: filepath.Join(cwd, "data", "db"), PID: filepath.Join(cwd, "data", "anime.pid")}
+	if err := ValidateRuntimeDirectories(valid, cwd); err != nil {
+		t.Fatalf("valid app paths rejected: %v", err)
+	}
+	unsafe := valid
+	unsafe.Data = string(os.PathSeparator)
+	if err := ValidateRuntimeDirectories(unsafe, cwd); err == nil {
+		t.Fatal("filesystem root accepted")
+	}
+	unsafe = valid
+	unsafe.Config = filepath.Join(string(os.PathSeparator), "work")
+	if err := ValidateRuntimeDirectories(unsafe, cwd); err == nil {
+		t.Fatal("working-directory ancestor accepted")
+	}
+	unsafe = valid
+	unsafe.Logs = filepath.Join(unsafe.Data, "nested")
+	if err := ValidateRuntimeDirectories(unsafe, cwd); err == nil {
+		t.Fatal("unapproved overlapping path accepted")
+	}
+	unsafe = valid
+	unsafe.DB = cwd
+	if err := ValidateRuntimeDirectories(unsafe, cwd); err == nil {
+		t.Fatal("database ancestor of data accepted")
+	}
+}
+
+func TestValidateRuntimeDirectoriesAllowsSystemBackupFallback(t *testing.T) {
+	cwd := filepath.Join(string(os.PathSeparator), "work", "project")
+	directories := Directories{
+		Config: filepath.Join(string(os.PathSeparator), "etc", "apimgr", "anime"),
+		Data:   filepath.Join(string(os.PathSeparator), "var", "lib", "apimgr", "anime"),
+		Cache:  filepath.Join(string(os.PathSeparator), "var", "cache", "apimgr", "anime"),
+		Logs:   filepath.Join(string(os.PathSeparator), "var", "log", "apimgr", "anime"),
+		Backup: filepath.Join(string(os.PathSeparator), "var", "lib", "apimgr", "anime", "backup"),
+		DB:     filepath.Join(string(os.PathSeparator), "var", "lib", "apimgr", "anime", "db"),
+		PID:    filepath.Join(string(os.PathSeparator), "var", "run", "apimgr", "anime", "anime.pid"),
+	}
+	if err := ValidateRuntimeDirectories(directories, cwd); err != nil {
+		t.Fatalf("system backup fallback rejected: %v", err)
 	}
 }

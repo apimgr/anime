@@ -37,6 +37,23 @@ type Asset struct {
 	BrowserDownloadURL string `json:"browser_download_url"`
 }
 
+type stagedUpdate struct {
+	Version   string `json:"version"`
+	SHA256    string `json:"sha256"`
+	AssetName string `json:"asset_name"`
+	Channel   string `json:"channel"`
+}
+
+type stagedFailure struct {
+	Version string `json:"version"`
+	Reason  string `json:"reason"`
+}
+
+type stagedApplied struct {
+	PreviousVersion string `json:"previous_version"`
+	NewVersion      string `json:"new_version"`
+}
+
 type Client struct {
 	APIBase   string
 	HTTP      *http.Client
@@ -117,6 +134,75 @@ func (c *Client) Check(ctx context.Context, currentVersion, branch string, build
 		}
 	}
 	return nil, nil
+}
+
+// ReleaseByTag fetches authoritative release metadata for a staged version.
+func (c *Client) ReleaseByTag(ctx context.Context, tag string) (*Release, error) {
+	base, err := c.apiBase()
+	if err != nil {
+		return nil, err
+	}
+	var release Release
+	endpoint := strings.TrimRight(base, "/") + "/releases/tags/" + url.PathEscape(tag)
+	status, err := c.getJSON(ctx, endpoint, &release)
+	if err != nil {
+		return nil, err
+	}
+	if status == http.StatusNotFound {
+		return nil, fmt.Errorf("release %q is no longer published", tag)
+	}
+	if release.TagName == "" {
+		return nil, errors.New("release metadata has no tag name")
+	}
+	return &release, nil
+}
+
+// CheckEligible selects the newest release older than deferDays, without a
+// newer ineligible release hiding an older eligible one.
+func (c *Client) CheckEligible(ctx context.Context, currentVersion, branch string, buildEpoch int64, deferDays int) (*Release, error) {
+	channel, err := NormalizeBranch(branch)
+	if err != nil {
+		return nil, err
+	}
+	if channel == "devel" {
+		return c.Check(ctx, currentVersion, channel, buildEpoch)
+	}
+	base, err := c.apiBase()
+	if err != nil {
+		return nil, err
+	}
+	var selected *Release
+	for page := 1; page <= 20; page++ {
+		var releases []Release
+		endpoint := fmt.Sprintf("%s/releases?per_page=100&page=%d", strings.TrimRight(base, "/"), page)
+		status, err := c.getJSON(ctx, endpoint, &releases)
+		if err != nil {
+			return nil, err
+		}
+		if status == http.StatusNotFound || len(releases) == 0 {
+			break
+		}
+		for index := range releases {
+			release := releases[index]
+			if release.Draft || !matchesBranch(release, channel) || compareVersions(release.TagName, currentVersion) <= 0 {
+				continue
+			}
+			if channel == "stable" && release.Prerelease {
+				continue
+			}
+			if deferDays > 0 && time.Now().UTC().Before(release.PublishedAt.UTC().AddDate(0, 0, deferDays)) {
+				continue
+			}
+			if selected == nil || compareVersions(release.TagName, selected.TagName) > 0 {
+				candidate := release
+				selected = &candidate
+			}
+		}
+		if len(releases) < 100 {
+			break
+		}
+	}
+	return selected, nil
 }
 
 func (c *Client) AssetChecksum(ctx context.Context, release *Release, assetName string) (string, error) {
@@ -269,6 +355,257 @@ func (c *Client) Install(ctx context.Context, release *Release, currentPath stri
 		return fmt.Errorf("resolve current executable: %w", err)
 	}
 	return replaceBinary(resolvedPath, verifiedPath)
+}
+
+// Stage downloads a release, verifies its published checksum, and atomically
+// stores the binary and version metadata for the next privileged startup.
+func (c *Client) Stage(ctx context.Context, release *Release, updateDir string, channels ...string) error {
+	if release == nil || strings.TrimSpace(release.TagName) == "" {
+		return errors.New("release with a version is required")
+	}
+	verifiedPath, err := c.DownloadAndVerify(ctx, release)
+	if err != nil {
+		return err
+	}
+	defer c.removeTempDir(filepath.Dir(verifiedPath))
+	if err := os.MkdirAll(updateDir, 0700); err != nil {
+		return fmt.Errorf("create staged update directory: %w", err)
+	}
+	if err := os.Chmod(updateDir, 0700); err != nil {
+		return fmt.Errorf("secure staged update directory: %w", err)
+	}
+	binary := filepath.Join(updateDir, projectName+".new")
+	metadataPath := filepath.Join(updateDir, projectName+".new.json")
+	if err := copyAtomic(verifiedPath, binary, 0700); err != nil {
+		return err
+	}
+	hash, err := fileSHA256(binary)
+	if err != nil {
+		_ = os.Remove(binary)
+		return err
+	}
+	channel := "stable"
+	if len(channels) != 0 && strings.TrimSpace(channels[0]) != "" {
+		channel = strings.TrimSpace(channels[0])
+	}
+	metadata, err := json.Marshal(stagedUpdate{Version: release.TagName, SHA256: hash, AssetName: BinaryName(runtime.GOOS, runtime.GOARCH), Channel: channel})
+	if err != nil {
+		_ = os.Remove(binary)
+		return fmt.Errorf("encode staged update metadata: %w", err)
+	}
+	if err := writeAtomic(metadataPath, append(metadata, '\n'), 0600); err != nil {
+		_ = os.Remove(binary)
+		return err
+	}
+	return nil
+}
+
+// ApplyStaged verifies a staged release again, installs only a newer version,
+// removes staging data, and re-executes the replaced executable.
+func ApplyStaged(dataDir, currentVersion, currentPath string, args []string, clients ...*Client) (bool, error) {
+	updateDir := filepath.Join(dataDir, "update")
+	metadataPath := filepath.Join(updateDir, projectName+".new.json")
+	metadataBytes, err := os.ReadFile(metadataPath)
+	if errors.Is(err, os.ErrNotExist) {
+		orphan := filepath.Join(updateDir, projectName+".new")
+		if _, statErr := os.Lstat(orphan); statErr == nil {
+			return false, failStaged(dataDir, updateDir, "", errors.New("staged update is missing its metadata"))
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return false, fmt.Errorf("inspect staged update: %w", statErr)
+		}
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read staged update metadata: %w", err)
+	}
+	var metadata stagedUpdate
+	if err := json.Unmarshal(metadataBytes, &metadata); err != nil {
+		return false, failStaged(dataDir, updateDir, metadata.Version, fmt.Errorf("decode staged update metadata: %w", err))
+	}
+	if metadata.Version == "" || compareVersions(metadata.Version, currentVersion) <= 0 {
+		return false, failStaged(dataDir, updateDir, metadata.Version, errors.New("staged update is not newer than the running version"))
+	}
+	assetName := BinaryName(runtime.GOOS, runtime.GOARCH)
+	if metadata.AssetName != "" && metadata.AssetName != assetName {
+		return false, failStaged(dataDir, updateDir, metadata.Version, errors.New("staged update asset does not match this platform"))
+	}
+	client := NewClient()
+	if len(clients) != 0 && clients[0] != nil {
+		client = clients[0]
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	release, err := client.ReleaseByTag(ctx, metadata.Version)
+	if err != nil {
+		return false, failStaged(dataDir, updateDir, metadata.Version, fmt.Errorf("re-fetch staged release metadata: %w", err))
+	}
+	channel, channelErr := NormalizeBranch(metadata.Channel)
+	if channelErr != nil {
+		return false, failStaged(dataDir, updateDir, metadata.Version, channelErr)
+	}
+	if release.TagName != metadata.Version || release.Draft || !matchesBranch(*release, channel) || (channel == "stable" && release.Prerelease) {
+		return false, failStaged(dataDir, updateDir, metadata.Version, errors.New("staged release no longer matches its published update channel"))
+	}
+	publishedChecksum, err := client.AssetChecksum(ctx, release, assetName)
+	if err != nil {
+		return false, failStaged(dataDir, updateDir, metadata.Version, fmt.Errorf("fetch authoritative release checksum: %w", err))
+	}
+	if !strings.EqualFold(metadata.SHA256, publishedChecksum) {
+		return false, failStaged(dataDir, updateDir, metadata.Version, errors.New("staged checksum does not match the published release checksum"))
+	}
+	binary := filepath.Join(updateDir, projectName+".new")
+	if err := VerifyChecksum(binary, publishedChecksum); err != nil {
+		return false, failStaged(dataDir, updateDir, metadata.Version, fmt.Errorf("verify staged update: %w", err))
+	}
+	resolved, err := filepath.EvalSymlinks(currentPath)
+	if err != nil {
+		return false, failStaged(dataDir, updateDir, metadata.Version, fmt.Errorf("resolve current executable: %w", err))
+	}
+	if err := replaceBinary(resolved, binary); err != nil {
+		return false, failStaged(dataDir, updateDir, metadata.Version, err)
+	}
+	appliedBytes, marshalErr := json.Marshal(stagedApplied{PreviousVersion: currentVersion, NewVersion: metadata.Version})
+	if marshalErr != nil {
+		return false, fmt.Errorf("encode applied update record: %w", marshalErr)
+	}
+	if err := writeAtomic(filepath.Join(dataDir, "update.applied.json"), append(appliedBytes, '\n'), 0600); err != nil {
+		return false, fmt.Errorf("record applied update: %w", err)
+	}
+	if err := os.RemoveAll(updateDir); err != nil {
+		return false, fmt.Errorf("remove applied update staging directory: %w", err)
+	}
+	if err := RestartSelf(args); err != nil {
+		return false, fmt.Errorf("re-execute updated application: %w", err)
+	}
+	return true, nil
+}
+
+// ConsumeApplied reads and removes the successful startup update record.
+func ConsumeApplied(dataDir string) (previousVersion, newVersion string, ok bool, err error) {
+	path := filepath.Join(dataDir, "update.applied.json")
+	contents, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, err
+	}
+	var applied stagedApplied
+	if err := json.Unmarshal(contents, &applied); err != nil {
+		return "", "", false, err
+	}
+	if err := os.Remove(path); err != nil {
+		return "", "", false, err
+	}
+	return applied.PreviousVersion, applied.NewVersion, true, nil
+}
+
+func failStaged(dataDir, updateDir, version string, cause error) error {
+	if err := os.RemoveAll(updateDir); err != nil {
+		return fmt.Errorf("%w; remove invalid staged update: %v", cause, err)
+	}
+	encoded, marshalErr := json.Marshal(stagedFailure{Version: version, Reason: cause.Error()})
+	if marshalErr != nil {
+		return fmt.Errorf("%w; encode update failure record: %v", cause, marshalErr)
+	}
+	if recordErr := writeAtomic(filepath.Join(dataDir, "update.failure.json"), append(encoded, '\n'), 0600); recordErr != nil {
+		return fmt.Errorf("%w; persist update failure: %v", cause, recordErr)
+	}
+	return cause
+}
+
+// ConsumeFailure reads and removes a startup failure record for operator audit/notification.
+func ConsumeFailure(dataDir string) (version, reason string, ok bool, err error) {
+	path := filepath.Join(dataDir, "update.failure.json")
+	contents, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, fmt.Errorf("read update failure record: %w", err)
+	}
+	var failure stagedFailure
+	if err := json.Unmarshal(contents, &failure); err != nil {
+		return "", "", false, fmt.Errorf("decode update failure record: %w", err)
+	}
+	if err := os.Remove(path); err != nil {
+		return "", "", false, fmt.Errorf("remove update failure record: %w", err)
+	}
+	return failure.Version, failure.Reason, true, nil
+}
+
+func copyAtomic(source, destination string, mode os.FileMode) error {
+	input, err := os.Open(source)
+	if err != nil {
+		return fmt.Errorf("open verified update: %w", err)
+	}
+	defer func() { _ = input.Close() }()
+	out, err := os.CreateTemp(filepath.Dir(destination), ".anime-update-*")
+	if err != nil {
+		return fmt.Errorf("create staged update: %w", err)
+	}
+	tmp := out.Name()
+	defer func() { _ = os.Remove(tmp) }()
+	if _, err := io.Copy(out, input); err != nil {
+		_ = out.Close()
+		return fmt.Errorf("copy staged update: %w", err)
+	}
+	if err := out.Chmod(mode); err != nil {
+		_ = out.Close()
+		return fmt.Errorf("set staged update permissions: %w", err)
+	}
+	if err := out.Sync(); err != nil {
+		_ = out.Close()
+		return fmt.Errorf("sync staged update: %w", err)
+	}
+	if err := out.Close(); err != nil {
+		return fmt.Errorf("close staged update: %w", err)
+	}
+	if err := os.Rename(tmp, destination); err != nil {
+		return fmt.Errorf("publish staged update: %w", err)
+	}
+	return nil
+}
+
+func writeAtomic(destination string, content []byte, mode os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(destination), ".anime-metadata-*")
+	if err != nil {
+		return fmt.Errorf("create staged update metadata: %w", err)
+	}
+	name := tmp.Name()
+	defer func() { _ = os.Remove(name) }()
+	if _, err := tmp.Write(content); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write staged update metadata: %w", err)
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("secure staged update metadata: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("sync staged update metadata: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close staged update metadata: %w", err)
+	}
+	if err := os.Rename(name, destination); err != nil {
+		return fmt.Errorf("publish staged update metadata: %w", err)
+	}
+	return nil
+}
+
+func fileSHA256(path string) (string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", fmt.Errorf("open staged update for checksum: %w", err)
+	}
+	defer func() { _ = file.Close() }()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return "", fmt.Errorf("checksum staged update: %w", err)
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 func (c *Client) download(ctx context.Context, source, destination string, limit int64) error {

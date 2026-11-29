@@ -26,9 +26,26 @@ On startup, legacy settings in `server.yml` are migrated into their assigned are
 
 ## First run and paths
 
-The server creates its configuration directory and operator token on first run. The generated operator token is stored in `secrets.yml`, not `server.yml`; keep the secrets file private. If no listen port is supplied, the server selects an available port in the configured range. The container listens on port `80`.
+The server creates its configuration directory and operator token on first run. The generated operator token is stored in `secrets.yml`, not `server.yml`, and is printed once to the startup console; save it then because the server never displays it again. Keep the secrets file private. If no listen port is supplied, the server selects an available port in the configured range. The container listens on port `80`.
 
-Default directories are selected by the application. Override them with `--config`/`CONFIG_DIR`, `--data`/`DATA_DIR`, `--cache`/`CACHE_DIR`, `--log`/`LOG_DIR`, `--backup`/`BACKUP_DIR`, `--pid`/`PID_FILE`, and `DATABASE_DIR`. `PORT` and `LISTEN` provide listen defaults. Command-line options take priority over environment and file settings.
+Default directories are selected by the application. The directory variables below are read at every startup. Where a matching flag exists, the flag takes priority, then the environment variable, then the platform default.
+
+## Environment variables
+
+| Variable | Scope and behavior |
+|---|---|
+| `CONFIG_DIR`, `DATA_DIR`, `CACHE_DIR`, `LOG_DIR`, `BACKUP_DIR` | Select runtime directories. Matching server flags override them where available. |
+| `DATABASE_DIR` | Selects the SQLite database directory; there is no matching command-line flag. |
+| `PORT`, `LISTEN` | Override the listen port and address on every start. `--port` and `--address` take precedence. |
+| `DOMAIN` | Supplies an FQDN override for public URL generation. Trusted reverse-proxy headers have higher priority. |
+| `MODE`, `DEBUG` | Set the server's operating mode and debug flag. `--mode`/`--debug` take precedence where supported; debug endpoints still require the configured operator token. |
+| `PID_FILE` | Sets the PID path when PID-file handling is enabled; `--pid` takes precedence. |
+| `I2P_ENABLED` | Overrides `server.i2p.enabled`; `--i2p` takes precedence. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_TLS`, `SMTP_FROM_NAME`, `SMTP_FROM_EMAIL` | Override SMTP delivery settings. Keep credentials in `secrets.yml` for file-based deployments. |
+| `DATABASE_DRIVER`, `DATABASE_URL`, `CACHE_URL` | First-run initialization only. These seed the saved database/cache connections and are ignored after setup. A connection URL containing credentials is stored in `secrets.yml`. |
+| `APPLICATION_NAME`, `APPLICATION_TAGLINE` | First-run initialization only; seed the application title and description in `yaml.d/branding.yml`. |
+
+The host-provided `HOSTNAME` may be used as a final FQDN discovery fallback. The companion CLI has its own `ANIME_*` variables; see [CLI reference](cli.md#environment-variables).
 
 ## Live configuration reload
 
@@ -214,12 +231,12 @@ The following list covers the server configuration fields. A field's YAML area i
 | `server.i2p` | I2P provider and eepsite settings. I2P is opt-in outside containers and defaults on in a container. `I2P_ENABLED` and `--i2p` override the configured setting; `--i2p=false` disables it. |
 | `server.ssl.letsencrypt` | `enabled`, `email`, `challenge`, `staging`, `dns_provider`, and `dns_credentials` configure certificate issuance. DNS provider credentials belong in `secrets.yml`; staging uses the certificate authority's staging service. |
 | `server.pages.contact` | `enabled`, `captcha`, `captcha_site_key`, `captcha_secret_key`, and `success_message` control the public report form and CAPTCHA. `antispam.honeypot`, `min_fill_seconds`, `max_age_seconds`, `per_ip`, `per_email`, `global`, `window`, `max_links`, `reject_markup`, `blocked_words`, `blocked_email_domains`, `strikes`, `ban_hours`, `review_min_seconds`, `review_max_seconds`, and `duplicate_window_hours` control validation and abuse limits. Put the CAPTCHA secret in `secrets.yml`. |
-| `server.contact` | `dpo.name`, `dpo.email`, and the `general`, `abuse`, `admin`, and `security` destination `email` values configure report routing. Each destination supports `webhooks.telegram`, `webhooks.discord`, `webhooks.slack`, and `webhooks.generic` URL fields. |
+| `server.contact` | `dpo.name`, `dpo.email`, and each role's `email` configure report routing. The `admin`, `security`, `abuse`, and `general` roles support any number of webhook transports: `telegram`, `discord`, `slack`, `mattermost`, `pushover`, `gotify`, or `generic`. Webhook URLs and generated sibling signing secrets are migrated to `secrets.yml`; see [Integrations](integrations.md#webhook-notifications). |
+| `server.healthz.root.enabled` | Enables `/healthz` as a direct alias to the `/server/healthz` handler. It is disabled by default and negotiates HTML, JSON, or text in the same way as the canonical page. |
 | `server.notifications.email` | `smtp.host`, `smtp.port`, `smtp.username`, `smtp.password`, `smtp.tls`, `from.name`, `from.email`, `reply_to`, and `events.*` configure mail delivery and event routing. `reply_to` is also the default recipient for the email test command. Passwords belong in `secrets.yml`; supported `SMTP_*` environment variables override the corresponding SMTP values. |
 | `server.notifications.disk_low` | `enabled`, `threshold_percent`, `check_interval`, and `repeat` configure scheduled low-disk checks and per-volume notification deduplication. Defaults are 85 percent, five minutes, and 24 hours. |
 | `server.cache` | `type`, connection fields, `tls`, `tls_skip_verify`, `tls_ca`, `tls_cert`, `tls_key`, pool settings, `timeout`, `prefix`, and `ttl` configure the cache. TLS verification is selected with `tls_skip_verify: false`; CA and client-certificate filenames are resolved under `{config_dir}/ssl/`. |
 | `server.compliance` | `gdpr`, `ccpa`, `hipaa`, `soc2`, `pci_dss`, `iso27001`, `fedramp`, `lgpd`, `pipeda`, `appi`, and `pdpa` are optional compliance profiles, all disabled by default. Enabling any profile activates the stricter backup encryption requirements. |
-| `server.notifications.disk_low` | `enabled`, `threshold_percent`, `check_interval`, and `repeat` configure scheduled low-disk checks and per-volume notification deduplication. Defaults are 85 percent, five minutes, and 24 hours. |
 | `data` | `security_dir` sets the base directory for security datasets; `cve.source`, `cve.filter_by_cpe`, and `cve.api_key` configure NVD updates; `trivy.enabled` and `trivy.source` configure the optional Trivy dataset. CPE filtering defaults off so the full NVD feed is retained. The API key belongs in `secrets.yml`. |
 | `cli.binary_download` | `dir` selects the operator-provisioned release assets directory; `require_auth` defaults to false and can require a bearer token for downloads. The server does not fetch or build those assets. |
 | `server.privacy.data` | `sold`, `stored_on_server`, and `sharing[]` (`condition`, `when`, `data`) describe data use and sharing. |

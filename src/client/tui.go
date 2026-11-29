@@ -6,16 +6,18 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
+	commonoutput "github.com/apimgr/anime/src/common/output"
+	"github.com/apimgr/anime/src/common/theme"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 )
 
 type tuiModel struct {
 	serverURL  string
+	token      string
 	apiVersion string
 	timeout    string
 	lang       string
@@ -46,12 +48,12 @@ type quotesLoaded struct {
 	err    error
 }
 
-func runTUI(serverURL, apiVersion, timeout, lang, theme string, mouse, unicode bool) error {
+func runTUI(serverURL, apiVersion, timeout, lang, theme string, mouse, unicode bool, token string) error {
 	options := []tea.ProgramOption{tea.WithAltScreen()}
 	if mouse {
 		options = append(options, tea.WithMouseCellMotion())
 	}
-	_, err := tea.NewProgram(tuiModel{serverURL: serverURL, apiVersion: apiVersion, timeout: timeout, lang: lang, theme: theme, mouse: mouse, unicode: unicode, width: 80, height: 24}, options...).Run()
+	_, err := tea.NewProgram(tuiModel{serverURL: serverURL, token: token, apiVersion: apiVersion, timeout: timeout, lang: lang, theme: theme, mouse: mouse, unicode: unicode, width: 80, height: 24}, options...).Run()
 	return err
 }
 
@@ -67,7 +69,7 @@ func (m tuiModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			m.message = msg.err.Error()
 			return m, nil
 		}
-		m.quotes, m.message = msg.quotes, fmt.Sprintf("%d quotes", len(msg.quotes))
+		m.quotes, m.message = msg.quotes, cliQuoteCount(m.lang, len(msg.quotes))
 	case tea.KeyMsg:
 		if m.searching {
 			switch msg.String() {
@@ -101,7 +103,7 @@ func (m tuiModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			m.searching = true
 			m.query = ""
 		case "?":
-			m.message = "r random · l list · / search · ? help · q quit"
+			m.message = cliText(m.lang, "tui_help")
 		}
 	}
 	return m, nil
@@ -115,31 +117,24 @@ func (m tuiModel) View() string {
 	if width > 120 {
 		width = 120
 	}
-	title := "Anime Quotes"
-	if os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb" {
-		style := lipgloss.NewStyle().Bold(true)
-		switch m.theme {
-		case "light":
-			style = style.Foreground(lipgloss.Color("#5b21b6"))
-		case "system":
-			style = style.Foreground(lipgloss.AdaptiveColor{Light: "#5b21b6", Dark: "#bd93f9"})
-		default:
-			style = style.Foreground(lipgloss.Color("#bd93f9"))
-		}
+	title := cliText(m.lang, "tui_title")
+	if commonoutput.ColorEnabled(nil) {
+		palette := theme.GetTerminalPalette(m.theme)
+		style := lipgloss.NewStyle().Foreground(lipgloss.Color(palette.Primary)).Bold(true)
 		title = style.Render(title)
 	}
-	body := []string{title, "Server: " + m.serverURL, ""}
+	body := []string{title, cliText(m.lang, "tui_server") + ": " + m.serverURL, ""}
 	if m.searching {
 		cursor, separator := "▏", " · "
 		if !m.unicode {
 			cursor, separator = "_", " | "
 		}
-		body = append(body, "Search: "+m.query+cursor, "Press Enter to search"+separator+"Esc to cancel")
+		body = append(body, cliText(m.lang, "tui_search")+": "+m.query+cursor, cliText(m.lang, "tui_search_enter")+separator+cliText(m.lang, "tui_search_cancel"))
 	}
 	if m.loading {
-		loading := "Loading quotes…"
+		loading := cliText(m.lang, "tui_loading")
 		if !m.unicode {
-			loading = "Loading quotes..."
+			loading = strings.ReplaceAll(loading, "…", "...")
 		}
 		body = append(body, loading)
 	} else {
@@ -160,10 +155,10 @@ func (m tuiModel) View() string {
 			body = append(body, lipgloss.NewStyle().Width(width-4).Border(border).Padding(0, 1).Render(line), "")
 		}
 		if len(m.quotes) > len(visible) {
-			body = append(body, fmt.Sprintf("Showing %d of %d. Use search to narrow the collection.", len(visible), len(m.quotes)))
+			body = append(body, cliTextFormat(m.lang, "tui_showing", map[string]string{"visible": fmt.Sprint(len(visible)), "total": fmt.Sprint(len(m.quotes))}))
 		}
 	}
-	body = append(body, m.message, "r random · l list · / search · ? help · q quit")
+	body = append(body, m.message, cliText(m.lang, "tui_help"))
 	lines := strings.Join(body, "\n")
 	if m.height > 0 {
 		return lipgloss.NewStyle().Width(width).MaxHeight(m.height).Render(lines)
@@ -187,42 +182,45 @@ func (m tuiModel) load(action, query string) tea.Cmd {
 		}
 		base, err := url.Parse(m.serverURL)
 		if err != nil {
-			return quotesLoaded{err: err}
+			return quotesLoaded{err: cliError(m.lang, "server_url", nil)}
 		}
 		base.Path = strings.TrimRight(base.Path, "/") + endpoint
 		base.RawQuery = params.Encode()
 		request, err := http.NewRequest(http.MethodGet, base.String(), nil)
 		if err != nil {
-			return quotesLoaded{err: err}
+			return quotesLoaded{err: cliError(m.lang, "operation_failed", map[string]string{"operation": "create quote request", "error": err.Error()})}
 		}
 		request.Header.Set("User-Agent", projectName+"-cli/"+Version)
 		request.Header.Set("Accept-Language", m.lang)
+		if m.token != "" {
+			request.Header.Set("Authorization", "Bearer "+m.token)
+		}
 		timeout, err := time.ParseDuration(m.timeout)
 		if err != nil || timeout <= 0 {
 			timeout = 30 * time.Second
 		}
 		response, err := (&http.Client{Timeout: timeout}).Do(request)
 		if err != nil {
-			return quotesLoaded{err: err}
+			return quotesLoaded{err: cliError(m.lang, "request_failed", map[string]string{"error": err.Error()})}
 		}
 		defer func() { _ = response.Body.Close() }()
 		if response.StatusCode < 200 || response.StatusCode >= 300 {
-			return quotesLoaded{err: fmt.Errorf("server returned %s", response.Status)}
+			return quotesLoaded{err: cliError(m.lang, "http_status", map[string]string{"status": fmt.Sprint(response.StatusCode)})}
 		}
 		var envelope apiEnvelope
 		if err := json.NewDecoder(io.LimitReader(response.Body, 10<<20)).Decode(&envelope); err != nil {
-			return quotesLoaded{err: err}
+			return quotesLoaded{err: cliError(m.lang, "invalid_json", map[string]string{"error": err.Error()})}
 		}
 		if action == "random" {
 			var quote quoteRecord
 			if err := json.Unmarshal(envelope.Data, &quote); err != nil {
-				return quotesLoaded{err: err}
+				return quotesLoaded{err: cliError(m.lang, "invalid_json", map[string]string{"error": err.Error()})}
 			}
 			return quotesLoaded{quotes: []quoteRecord{quote}}
 		}
 		var quotes []quoteRecord
 		if err := json.Unmarshal(envelope.Data, &quotes); err != nil {
-			return quotesLoaded{err: err}
+			return quotesLoaded{err: cliError(m.lang, "invalid_json", map[string]string{"error": err.Error()})}
 		}
 		return quotesLoaded{quotes: quotes}
 	}

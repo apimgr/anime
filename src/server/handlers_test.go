@@ -54,8 +54,8 @@ func TestHandleHealth(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("failed to decode response: %v", err)
 	}
-	if body["status"] != "healthy" {
-		t.Errorf("expected status healthy, got %v", body["status"])
+	if body["status"] != "healthy" && body["status"] != "degraded" {
+		t.Errorf("expected a serving health status, got %v", body["status"])
 	}
 	if _, wrapped := body["data"]; wrapped {
 		t.Fatalf("health response must be bare JSON, got %#v", body)
@@ -126,8 +126,8 @@ func TestHandleHealthText(t *testing.T) {
 	s.handleHealthText(rec, req)
 
 	body := rec.Body.String()
-	if !strings.Contains(body, "status: healthy") {
-		t.Errorf("expected status line, got %q", body)
+	if !strings.Contains(body, "status: healthy") && !strings.Contains(body, "status: degraded") {
+		t.Errorf("expected a serving status line, got %q", body)
 	}
 }
 

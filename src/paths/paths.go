@@ -94,7 +94,7 @@ func resolveDirectories(goos string, system, container bool, home, programData, 
 				Cache:  filepath.Join("/Library/Caches", OrgName, projectName),
 				Logs:   filepath.Join("/Library/Logs", OrgName, projectName),
 				Backup: filepath.Join("/Library/Backups", OrgName, projectName),
-				PID:    filepath.Join("/var/run", OrgName, projectName+".pid"),
+				PID:    filepath.Join("/var/run", OrgName, projectName, projectName+".pid"),
 				DB:     filepath.Join(root, "db"),
 				System: true,
 			}
@@ -127,7 +127,7 @@ func resolveDirectories(goos string, system, container bool, home, programData, 
 			Cache:  filepath.Join("/var/cache", OrgName, projectName),
 			Logs:   filepath.Join("/var/log", OrgName, projectName),
 			Backup: filepath.Join(backupBase, OrgName, projectName),
-			PID:    filepath.Join("/var/run", OrgName, projectName+".pid"),
+			PID:    filepath.Join("/var/run", OrgName, projectName, projectName+".pid"),
 			DB:     filepath.Join(dataRoot, "db"),
 			System: true,
 		}
@@ -164,6 +164,116 @@ func resolveDirectories(goos string, system, container bool, home, programData, 
 func GetDefaultDirs(projectName string) (configDir, dataDir, logsDir string) {
 	dirs := ResolveDefaultDirectories(projectName)
 	return dirs.Config, dirs.Data, dirs.Logs
+}
+
+// SafeDirPath validates an operator-supplied directory without converting an
+// absolute path into a relative one. Relative paths are anchored to cwd.
+func SafeDirPath(value, cwd string) (string, error) {
+	if strings.TrimSpace(value) == "" || strings.ContainsRune(value, '\x00') {
+		return "", fmt.Errorf("directory path is empty or contains NUL")
+	}
+	for _, character := range value {
+		if character < 0x20 || character == 0x7f {
+			return "", fmt.Errorf("directory path contains a control character")
+		}
+	}
+	for _, segment := range strings.FieldsFunc(value, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if segment == ".." {
+			return "", fmt.Errorf("directory path contains a parent traversal segment")
+		}
+	}
+	if !filepath.IsAbs(value) {
+		if cwd == "" {
+			var err error
+			cwd, err = os.Getwd()
+			if err != nil {
+				return "", fmt.Errorf("resolve current directory: %w", err)
+			}
+		}
+		value = filepath.Join(cwd, value)
+	}
+	return filepath.Clean(value), nil
+}
+
+// ValidateRuntimeDirectories rejects targets whose recursive ownership or
+// deletion would include the filesystem root or the running working tree.
+func ValidateRuntimeDirectories(directories Directories, cwd string) error {
+	if cwd == "" {
+		var err error
+		cwd, err = os.Getwd()
+		if err != nil {
+			return fmt.Errorf("resolve current directory: %w", err)
+		}
+	}
+	cwd, err := filepath.Abs(cwd)
+	if err != nil {
+		return err
+	}
+	pathsToCheck := map[string]string{
+		"config": directories.Config, "data": directories.Data, "cache": directories.Cache,
+		"logs": directories.Logs, "backup": directories.Backup, "database": directories.DB,
+	}
+	for name, value := range pathsToCheck {
+		clean, err := SafeDirPath(value, cwd)
+		if err != nil {
+			return fmt.Errorf("invalid %s directory: %w", name, err)
+		}
+		volumeRoot := filepath.VolumeName(clean) + string(os.PathSeparator)
+		if filepath.Clean(clean) == filepath.Clean(volumeRoot) {
+			return fmt.Errorf("%s directory cannot be a filesystem root", name)
+		}
+		if pathContains(clean, cwd) {
+			return fmt.Errorf("%s directory cannot contain the current working directory", name)
+		}
+		pathsToCheck[name] = clean
+	}
+	pidDirectory := ""
+	if directories.PID != "" {
+		pidPath, err := SafeDirPath(directories.PID, cwd)
+		if err != nil {
+			return fmt.Errorf("invalid PID file path: %w", err)
+		}
+		volumeRoot := filepath.VolumeName(pidPath) + string(os.PathSeparator)
+		if filepath.Clean(filepath.Dir(pidPath)) == filepath.Clean(volumeRoot) {
+			return fmt.Errorf("PID file cannot be located directly in a filesystem root")
+		}
+		pidDirectory = filepath.Dir(pidPath)
+		if pathContains(pidDirectory, cwd) {
+			return fmt.Errorf("PID file directory cannot contain the current working directory")
+		}
+	}
+	names := []string{"config", "data", "cache", "logs", "backup", "database"}
+	for index, first := range names {
+		for _, second := range names[index+1:] {
+			a, b := pathsToCheck[first], pathsToCheck[second]
+			if a == b {
+				continue
+			}
+			if pathContains(a, b) || pathContains(b, a) {
+				if first == "data" && (second == "database" || second == "cache" || second == "backup") && pathContains(a, b) {
+					continue
+				}
+				return fmt.Errorf("%s and %s directories overlap", first, second)
+			}
+		}
+	}
+	if pidDirectory != "" {
+		for _, name := range names {
+			target := pathsToCheck[name]
+			if pathContains(target, pidDirectory) || pathContains(pidDirectory, target) {
+				if (name == "data" && pathContains(target, pidDirectory)) || (name == "database" && pidDirectory == pathsToCheck["data"] && pathContains(pidDirectory, target)) {
+					continue
+				}
+				return fmt.Errorf("PID file directory overlaps the %s directory", name)
+			}
+		}
+	}
+	return nil
+}
+
+func pathContains(parent, child string) bool {
+	relative, err := filepath.Rel(filepath.Clean(parent), filepath.Clean(child))
+	return err == nil && (relative == "." || (relative != ".." && !strings.HasPrefix(relative, ".."+string(os.PathSeparator))))
 }
 
 // EnsureDir creates a directory using system or user-only permissions and verifies write access.
@@ -220,6 +330,9 @@ func EnsureDirs(configDir, dataDir, logsDir string) error {
 
 // IsRunningInContainer checks common container markers and init process names.
 func IsRunningInContainer() bool {
+	if isSystemServiceContext() || isSystemContainer() {
+		return false
+	}
 	for _, marker := range []string{"/.dockerenv", "/run/.containerenv", "/dev/lxc"} {
 		if _, err := os.Stat(marker); err == nil {
 			return true
@@ -236,6 +349,46 @@ func IsRunningInContainer() bool {
 		}
 	}
 	return false
+}
+
+func isSystemContainer() bool {
+	containerType := strings.ToLower(os.Getenv("container"))
+	lxcMarker := containerType == "lxc" || containerType == "lxd" || containerType == "incus" || containerType == "systemd-nspawn"
+	if _, err := os.Stat("/dev/lxc"); err == nil {
+		lxcMarker = true
+	}
+	data, err := os.ReadFile("/proc/1/comm")
+	if err != nil {
+		return false
+	}
+	_, systemd := os.Stat("/run/systemd/system")
+	_, openrc := os.Stat("/run/openrc")
+	_, openrcRunner := os.Stat("/sbin/openrc-run")
+	return systemContainerUsesHostPaths(containerType, strings.TrimSpace(string(data)), lxcMarker, systemd == nil, openrc == nil && openrcRunner == nil)
+}
+
+func systemContainerUsesHostPaths(containerType, process string, lxcMarker, systemd, openrc bool) bool {
+	containerType = strings.ToLower(containerType)
+	lxcMarker = lxcMarker || containerType == "lxc" || containerType == "lxd" || containerType == "incus" || containerType == "systemd-nspawn"
+	if !lxcMarker {
+		return false
+	}
+	return process == "systemd" && systemd || (process == "init" || process == "openrc-init") && openrc
+}
+
+func isSystemServiceContext() bool {
+	if os.Getenv("INVOCATION_ID") != "" || os.Getenv("RC_SVCNAME") != "" {
+		return true
+	}
+	if os.Getppid() != 1 {
+		return false
+	}
+	for _, path := range []string{"/run/systemd/system", "/run/openrc", "/etc/rc.subr", "/etc/init.d"} {
+		if _, err := os.Stat(path); err == nil {
+			return true
+		}
+	}
+	return runtime.GOOS == "darwin"
 }
 
 // GetBackupDir returns a mode-aware default backup location.

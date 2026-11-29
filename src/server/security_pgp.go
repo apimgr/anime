@@ -595,6 +595,23 @@ func (s *Server) signSecurityNotice(message []byte) ([]byte, error) {
 }
 
 func PublishSecurityPGPKey(ctx context.Context, cfg *config.Config, db *sql.DB) error {
+	return publishSecurityPGPKey(ctx, cfg, db, false)
+}
+
+// RetrySecurityPGPKey submits only keyservers whose persisted retry is due.
+func RetrySecurityPGPKey(ctx context.Context, cfg *config.Config, db *sql.DB) error {
+	return publishSecurityPGPKey(ctx, cfg, db, true)
+}
+
+type keyserverAttempt struct {
+	Fingerprint string `json:"fingerprint"`
+	Attempts    int    `json:"attempts"`
+	NextAttempt string `json:"next_attempt,omitempty"`
+	PublishedAt string `json:"published_at,omitempty"`
+	Permanent   bool   `json:"permanent,omitempty"`
+}
+
+func publishSecurityPGPKey(ctx context.Context, cfg *config.Config, db *sql.DB, dueOnly bool) error {
 	if cfg == nil || db == nil {
 		return fmt.Errorf("security key publishing configuration is unavailable")
 	}
@@ -605,41 +622,135 @@ func PublishSecurityPGPKey(ctx context.Context, cfg *config.Config, db *sql.DB) 
 	if len(cfg.WebSecurity.Keyservers) == 0 {
 		return fmt.Errorf("configure web.security.keyservers before publishing")
 	}
+	fingerprint := ""
+	if err := db.QueryRowContext(ctx, `SELECT fingerprint FROM security_pgp_metadata WHERE id = 1`).Scan(&fingerprint); err != nil {
+		return fmt.Errorf("load PGP key fingerprint: %w", err)
+	}
+	statePath := filepath.Join(securityKeyDirectory(cfg.ConfigDir), "keyservers.state")
+	state := make(map[string]keyserverAttempt)
+	if contents, readErr := os.ReadFile(statePath); readErr == nil {
+		if err := json.Unmarshal(contents, &state); err != nil {
+			var legacy map[string]string
+			if legacyErr := json.Unmarshal(contents, &legacy); legacyErr != nil {
+				return fmt.Errorf("parse keyserver retry state: %w", err)
+			}
+			for host, published := range legacy {
+				state[host] = keyserverAttempt{PublishedAt: published}
+			}
+		}
+	} else if !os.IsNotExist(readErr) {
+		return fmt.Errorf("read keyserver retry state: %w", readErr)
+	}
 	results := make(map[string]string)
 	var failures []string
+	now := time.Now().UTC()
 	for _, raw := range cfg.WebSecurity.Keyservers {
 		endpoint, parseErr := keyserverSubmissionURL(raw)
 		if parseErr != nil {
 			failures = append(failures, parseErr.Error())
 			continue
 		}
-		var lastErr error
-		for attempt := 0; attempt < 3; attempt++ {
-			if attempt > 0 {
-				time.Sleep(time.Duration(1<<(attempt-1)) * time.Second)
-			}
-			if lastErr = submitSecurityPublicKey(endpoint, key); lastErr == nil {
-				break
-			}
-		}
-		if lastErr != nil {
-			failures = append(failures, endpoint.Host+": "+lastErr.Error())
-			log.Printf("security.pgp_publish_failed keyserver=%q", endpoint.Host)
+		attempt := state[endpoint.Host]
+		if attempt.Fingerprint == fingerprint && attempt.PublishedAt != "" {
+			results[endpoint.Host] = attempt.PublishedAt
 			continue
 		}
-		results[endpoint.Host] = time.Now().UTC().Format(time.RFC3339)
-		log.Printf("security.pgp_published keyserver=%q", endpoint.Host)
+		if dueOnly {
+			next, parseErr := time.Parse(time.RFC3339, attempt.NextAttempt)
+			if attempt.Fingerprint != fingerprint || attempt.Permanent || attempt.Attempts >= 8 || parseErr != nil || next.After(now) {
+				continue
+			}
+		}
+		lastErr := submitSecurityPublicKeyContext(ctx, endpoint, key)
+		attempt.Fingerprint = fingerprint
+		if lastErr == nil {
+			attempt.PublishedAt = now.Format(time.RFC3339)
+			attempt.NextAttempt = ""
+			attempt.Permanent = false
+			state[endpoint.Host] = attempt
+			results[endpoint.Host] = attempt.PublishedAt
+			log.Printf("security.pgp_published keyserver=%q", endpoint.Host)
+			continue
+		}
+		failures = append(failures, endpoint.Host+": "+lastErr.Error())
+		attempt.Attempts++
+		if !retryableKeyserverError(lastErr) || attempt.Attempts >= 8 {
+			attempt.Permanent = true
+			attempt.NextAttempt = ""
+		} else {
+			delay := time.Minute * time.Duration(1<<(attempt.Attempts-1))
+			if delay > 6*time.Hour {
+				delay = 6 * time.Hour
+			}
+			attempt.NextAttempt = now.Add(delay).Format(time.RFC3339)
+		}
+		state[endpoint.Host] = attempt
+		log.Printf("security.pgp_publish_failed keyserver=%q retry_at=%q", endpoint.Host, attempt.NextAttempt)
 	}
 	encoded, _ := json.Marshal(results)
 	_, err = db.ExecContext(ctx, `UPDATE security_pgp_metadata SET keyservers_published = ? WHERE id = 1`, string(encoded))
 	if err != nil {
 		return err
 	}
-	if err := writePrivateAtomic(filepath.Join(securityKeyDirectory(cfg.ConfigDir), "keyservers.state"), encoded); err != nil {
+	stateBytes, marshalErr := json.Marshal(state)
+	if marshalErr != nil {
+		return marshalErr
+	}
+	if err := writePrivateAtomic(statePath, stateBytes); err != nil {
 		return err
 	}
 	if len(failures) > 0 {
 		return fmt.Errorf("PGP key publish failed for %d keyserver(s)", len(failures))
+	}
+	return nil
+}
+
+func retryableKeyserverError(err error) bool {
+	message := err.Error()
+	if !strings.Contains(message, "keyserver returned HTTP ") {
+		return true
+	}
+	var status int
+	if _, scanErr := fmt.Sscanf(message, "keyserver returned HTTP %d", &status); scanErr != nil {
+		return false
+	}
+	return status == http.StatusTooManyRequests || status >= 500
+}
+
+func submitSecurityPublicKeyContext(ctx context.Context, endpoint *url.URL, key []byte) error {
+	var request *http.Request
+	var err error
+	if endpoint.Hostname() == "keys.openpgp.org" {
+		var body bytes.Buffer
+		writer := multipart.NewWriter(&body)
+		if err := writer.WriteField("keytext", string(key)); err != nil {
+			return err
+		}
+		if err := writer.Close(); err != nil {
+			return err
+		}
+		request, err = http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), &body)
+		if err == nil {
+			request.Header.Set("Content-Type", writer.FormDataContentType())
+		}
+	} else {
+		form := url.Values{"keytext": {string(key)}}
+		request, err = http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), strings.NewReader(form.Encode()))
+		if err == nil {
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+	}
+	if err != nil {
+		return err
+	}
+	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	response, err := client.Do(request)
+	if err != nil {
+		return err
+	}
+	defer closeAndLog(response.Body, "keyserver response")
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return fmt.Errorf("keyserver returned HTTP %d", response.StatusCode)
 	}
 	return nil
 }
@@ -658,44 +769,6 @@ func keyserverSubmissionURL(raw string) (*url.URL, error) {
 		return nil, fmt.Errorf("unsupported OpenPGP keyserver host")
 	}
 	return parsed, nil
-}
-
-func submitSecurityPublicKey(endpoint *url.URL, key []byte) error {
-	var request *http.Request
-	var err error
-	if endpoint.Hostname() == "keys.openpgp.org" {
-		var body bytes.Buffer
-		writer := multipart.NewWriter(&body)
-		if err := writer.WriteField("keytext", string(key)); err != nil {
-			return err
-		}
-		if err := writer.Close(); err != nil {
-			return err
-		}
-		request, err = http.NewRequest(http.MethodPost, endpoint.String(), &body)
-		if err == nil {
-			request.Header.Set("Content-Type", writer.FormDataContentType())
-		}
-	} else {
-		form := url.Values{"keytext": {string(key)}}
-		request, err = http.NewRequest(http.MethodPost, endpoint.String(), strings.NewReader(form.Encode()))
-		if err == nil {
-			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		}
-	}
-	if err != nil {
-		return err
-	}
-	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	response, err := client.Do(request)
-	if err != nil {
-		return err
-	}
-	defer closeAndLog(response.Body, "keyserver response")
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return fmt.Errorf("keyserver returned HTTP %d", response.StatusCode)
-	}
-	return nil
 }
 
 func writePrivateAtomic(path string, contents []byte) error {

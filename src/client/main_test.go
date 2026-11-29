@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,7 +17,7 @@ import (
 
 func TestRunEarlyCommandsAndValidation(t *testing.T) {
 	var out, errOut bytes.Buffer
-	if err := run([]string{"--help"}, &out, &errOut); err != nil || !strings.Contains(out.String(), "Usage:") {
+	if err := run([]string{"--help"}, &out, &errOut); err != nil || !strings.Contains(out.String(), "Usage:") || !strings.Contains(out.String(), "--token ") || !strings.Contains(out.String(), "--token-file") {
 		t.Fatalf("help: output=%q err=%v", out.String(), err)
 	}
 	out.Reset()
@@ -64,6 +65,19 @@ func TestRenderAndBuildDate(t *testing.T) {
 	BuildEpoch = "1"
 	if got := clientBuildDate(); got != "1970-01-01T00:00:01Z" {
 		t.Fatalf("valid build epoch = %q", got)
+	}
+}
+
+func TestRenderStatusFormats(t *testing.T) {
+	value := map[string]interface{}{"status": "healthy", "version": "test"}
+	for _, format := range []string{"table", "json", "yaml", "plain", "csv"} {
+		var out bytes.Buffer
+		if err := renderStatus(&out, value, format, false, "en"); err != nil || out.Len() == 0 || !strings.Contains(out.String(), "healthy") {
+			t.Errorf("renderStatus(%q) output=%q err=%v", format, out.String(), err)
+		}
+	}
+	if err := renderStatus(io.Discard, map[string]interface{}{}, "table", false, "en"); err == nil {
+		t.Fatal("renderStatus accepted a response without a status")
 	}
 }
 
@@ -138,7 +152,7 @@ func TestClientLoggingAndRequestRetries(t *testing.T) {
 		_, _ = w.Write([]byte("ok"))
 	}))
 	defer server.Close()
-	body, err := fetchResponse(server.URL, time.Second, 2, 0, "fr")
+	body, err := fetchResponse(server.URL, time.Second, 2, 0, "fr", "")
 	if err != nil || string(body) != "ok" || attempts != 3 {
 		t.Fatalf("response=%q attempts=%d err=%v", body, attempts, err)
 	}
@@ -208,8 +222,47 @@ func TestClientConfiguration(t *testing.T) {
 	}
 }
 
+func TestCLITokenResolutionAndRequestHeader(t *testing.T) {
+	settings := defaultCLISettings()
+	settings.Auth.Token = "configured-token"
+	tokenPath := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenPath, []byte("file-token\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	settings.Auth.TokenFile = tokenPath
+	for _, test := range []struct {
+		name     string
+		flag     string
+		flagFile string
+		want     string
+	}{
+		{name: "flag overrides configured file", flag: "flag-token", want: "flag-token"},
+		{name: "explicit file overrides configured token", flagFile: tokenPath, want: "file-token"},
+		{name: "configured file overrides configured token", want: "file-token"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := resolveCLIToken(*settings, test.flag, test.flagFile, "en")
+			if err != nil || got != test.want {
+				t.Fatalf("resolveCLIToken() = %q, %v; want %q", got, err, test.want)
+			}
+		})
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer linked-token" {
+			t.Errorf("Authorization = %q, want linked-token bearer", got)
+		}
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	}))
+	defer server.Close()
+	if _, err := fetchResponse(server.URL, time.Second, 0, 0, "en", "linked-token"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRunHTTPActionsAndFailures(t *testing.T) {
 	expectedLanguage := "en"
+	expectedToken := ""
 	t.Setenv("LANG", "en_US.UTF-8")
 	t.Setenv("LC_ALL", "")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -219,7 +272,14 @@ func TestRunHTTPActionsAndFailures(t *testing.T) {
 		if r.Header.Get("Accept-Language") != expectedLanguage {
 			t.Errorf("Accept-Language header = %q, want %q", r.Header.Get("Accept-Language"), expectedLanguage)
 		}
+		if strings.HasPrefix(r.URL.Path, "/api/v1/") {
+			if got := r.Header.Get("Authorization"); got != expectedToken {
+				t.Errorf("Authorization header = %q, want %q", got, expectedToken)
+			}
+		}
 		switch r.URL.Path {
+		case "/api/v1/server/healthz":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"status": "healthy", "version": "test"})
 		case "/api/v1/random":
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{"data": map[string]string{"quote": "One", "character": "A", "anime": "B"}})
 		case "/api/v1/quotes":
@@ -234,7 +294,7 @@ func TestRunHTTPActionsAndFailures(t *testing.T) {
 	defer server.Close()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("ANIME_SERVER_PRIMARY", server.URL)
-	for _, args := range [][]string{{"random"}, {"list"}, {"search", "two", "words"}, {"--output", "json", "random"}, {"--debug", "random"}} {
+	for _, args := range [][]string{{"random"}, {"list"}, {"search", "two", "words"}, {"status"}, {"--output", "json", "random"}, {"--debug", "random"}} {
 		var out, errOut bytes.Buffer
 		if err := run(args, &out, &errOut); err != nil {
 			t.Errorf("run(%v): %v", args, err)
@@ -242,8 +302,20 @@ func TestRunHTTPActionsAndFailures(t *testing.T) {
 		if out.Len() == 0 {
 			t.Errorf("run(%v) returned no output", args)
 		}
+		if args[len(args)-1] == "status" && !strings.Contains(out.String(), "healthy") {
+			t.Errorf("status command output = %q", out.String())
+		}
 	}
-	for _, args := range [][]string{{"--server", "http://user:pass@example.com", "random"}, {"--server", "http://example.com/#fragment", "random"}, {"--server", server.URL}, {"--server", server.URL, "search"}} {
+	expectedToken = "Bearer linked-token"
+	var tokenOut, tokenErr bytes.Buffer
+	if err := run([]string{"--token", "linked-token", "status"}, &tokenOut, &tokenErr); err != nil {
+		t.Fatalf("CLI token flag request failed: %v", err)
+	}
+	if !strings.Contains(tokenOut.String(), "healthy") {
+		t.Fatalf("CLI status output = %q", tokenOut.String())
+	}
+	expectedToken = ""
+	for _, args := range [][]string{{"--server", "http://user:pass@example.com", "random"}, {"--server", "http://example.com/#fragment", "random"}, {"--server", server.URL}, {"--server", server.URL, "search"}, {"--server", server.URL, "not-a-command"}} {
 		var out, errOut bytes.Buffer
 		if err := run(args, &out, &errOut); err == nil {
 			t.Errorf("run(%v) expected an error", args)
@@ -254,6 +326,12 @@ func TestRunHTTPActionsAndFailures(t *testing.T) {
 	var out, errOut bytes.Buffer
 	if err := run([]string{"--server", badServer.URL, "random"}, &out, &errOut); err == nil {
 		t.Fatal("non-2xx API response succeeded")
+	}
+	unknownResource := httptest.NewServer(http.NotFoundHandler())
+	defer unknownResource.Close()
+	errOut.Reset()
+	if err := run([]string{"--server", unknownResource.URL + "/unknown-resource", "--output", "json", "random"}, &out, &errOut); err == nil || !strings.Contains(err.Error(), "404") {
+		t.Fatalf("unknown resource error = %v, want clear HTTP 404", err)
 	}
 	if err := run([]string{"--server", "http://127.0.0.1:1", "random"}, &out, &errOut); err == nil {
 		t.Fatal("unavailable server succeeded")
@@ -274,6 +352,9 @@ func TestPrintClientShell(t *testing.T) {
 		if err := printClientShell(&out, "completions", []string{shell}); err != nil || out.Len() == 0 {
 			t.Errorf("completion shell %s: output=%q err=%v", shell, out.String(), err)
 		}
+		if !strings.Contains(out.String(), "token") || !strings.Contains(out.String(), "token-file") {
+			t.Errorf("completion shell %s omits authentication flags: %s", shell, out.String())
+		}
 	}
 	for _, shell := range []string{"bash", "zsh", "fish", "sh", "dash", "ksh", "powershell", "pwsh"} {
 		var out bytes.Buffer
@@ -288,6 +369,9 @@ func TestPrintClientShell(t *testing.T) {
 
 func TestTUIModelAndLoader(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer tui-token" {
+			t.Errorf("TUI Authorization = %q, want bearer token", got)
+		}
 		if r.URL.Path == "/api/v1/random" {
 			_, _ = w.Write([]byte(`{"data":{"anime":"B","character":"A","quote":"One"}}`))
 			return
@@ -295,7 +379,7 @@ func TestTUIModelAndLoader(t *testing.T) {
 		_, _ = w.Write([]byte(`{"data":[{"anime":"D","character":"C","quote":"Two"}]}`))
 	}))
 	defer server.Close()
-	model := tuiModel{serverURL: server.URL, width: 80, height: 24}
+	model := tuiModel{serverURL: server.URL, token: "tui-token", width: 80, height: 24}
 	for _, action := range []string{"random", "list", "search"} {
 		msg := model.load(action, "query")()
 		loaded, ok := msg.(quotesLoaded)
@@ -306,7 +390,7 @@ func TestTUIModelAndLoader(t *testing.T) {
 	model.loading = true
 	var current tea.Model = model
 	current, _ = current.(tuiModel).Update(quotesLoaded{quotes: []quoteRecord{{Quote: "Two"}}})
-	if current.(tuiModel).loading || current.(tuiModel).message != "1 quotes" {
+	if current.(tuiModel).loading || current.(tuiModel).message != cliQuoteCount("", 1) {
 		t.Fatalf("loaded state = %#v", current)
 	}
 	current, _ = current.(tuiModel).Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})

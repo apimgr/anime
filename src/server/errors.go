@@ -6,6 +6,8 @@ import (
 	"log"
 	"net/http"
 	"strings"
+
+	"github.com/apimgr/anime/src/common/i18n"
 )
 
 func closeAndLog(closer io.Closer, label string) {
@@ -19,21 +21,39 @@ func (s *Server) notFound(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) methodNotAllowed(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Allow", "GET, HEAD, POST, OPTIONS")
+	allow := "GET, HEAD, POST, OPTIONS"
+	switch r.URL.Path {
+	case "/mcp", "/api/mcp", "/api/v1/server/mcp":
+		allow = http.MethodPost
+	case "/graphql", "/api/graphql", "/api/v1/server/graphql", "/api/v1/server/contact":
+		allow = "GET, POST"
+	case "/api/v1/server/preferences", "/server/preferences", "/server/preferences/tokens", "/server/contact":
+		allow = "GET, POST"
+	}
+	w.Header().Set("Allow", allow)
+	if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/api" || r.URL.Path == "/mcp" || r.URL.Path == "/graphql" {
+		writeProblem(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
 	s.renderStatusError(w, r, http.StatusMethodNotAllowed)
-}
-
-func (s *Server) rateLimitError(w http.ResponseWriter, r *http.Request) {
-	s.renderStatusError(w, r, http.StatusTooManyRequests)
 }
 
 func (s *Server) renderStatusError(w http.ResponseWriter, r *http.Request, status int) {
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 	if wantsHTML(r) {
+		language := s.resolvedLanguage(r)
+		breadcrumbURL := "/"
+		breadcrumbLabel := i18n.Translate(language, "nav.home")
+		if strings.HasPrefix(r.URL.Path, "/server/security/") {
+			breadcrumbURL = "/server/security"
+			breadcrumbLabel = i18n.Translate(language, "info.security.title")
+		}
+		message := i18n.Translate(language, statusTranslationKey(status))
 		data := map[string]interface{}{
-			"Title": http.StatusText(status), "Description": http.StatusText(status),
+			"Title": message, "Description": i18n.Translate(language, "info.error.page_description"),
 			"ContentTemplate": "error-content", "Page": "error", "Version": Version,
-			"ErrorStatus": status, "ErrorMessage": http.StatusText(status),
+			"ErrorStatus": status, "ErrorMessage": message,
+			"ErrorBreadcrumbURL": breadcrumbURL, "ErrorBreadcrumbLabel": breadcrumbLabel,
 		}
 		if err := s.renderPageWithStatus(w, r, data, status); err != nil {
 			log.Printf("Error rendering %d page: %v", status, err)
@@ -41,6 +61,23 @@ func (s *Server) renderStatusError(w http.ResponseWriter, r *http.Request, statu
 		return
 	}
 	writeFallbackError(w, r, status)
+}
+
+func statusTranslationKey(status int) string {
+	keys := map[int]string{
+		http.StatusBadRequest: "errors.status.bad_request", http.StatusUnauthorized: "errors.status.unauthorized",
+		http.StatusForbidden: "errors.status.forbidden", http.StatusNotFound: "errors.status.not_found",
+		http.StatusConflict:         "errors.status.conflict",
+		http.StatusMethodNotAllowed: "errors.status.method_not_allowed", http.StatusRequestTimeout: "errors.status.request_timeout",
+		http.StatusRequestEntityTooLarge: "errors.status.payload_too_large", http.StatusUnsupportedMediaType: "errors.status.unsupported_media_type",
+		http.StatusTooManyRequests: "errors.status.too_many_requests", http.StatusInternalServerError: "errors.status.internal_server_error",
+		http.StatusBadGateway: "errors.status.bad_gateway", http.StatusServiceUnavailable: "errors.status.service_unavailable",
+		http.StatusGatewayTimeout: "errors.status.gateway_timeout",
+	}
+	if key, ok := keys[status]; ok {
+		return key
+	}
+	return "errors.status.internal_server_error"
 }
 
 func (s *Server) recoverRequests(next http.Handler) http.Handler {
@@ -63,11 +100,33 @@ func wantsHTML(r *http.Request) bool {
 	return accept == "" || strings.Contains(accept, "text/html")
 }
 
+func wantsJSON(r *http.Request) bool {
+	return strings.Contains(strings.ToLower(r.Header.Get("Accept")), "application/json")
+}
+
 func writeFallbackError(w http.ResponseWriter, r *http.Request, status int) {
 	if strings.Contains(r.Header.Get("Accept"), "text/plain") {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(http.StatusText(status) + "\n"))
+		return
+	}
+	if wantsJSON(r) {
+		code := map[int]string{
+			http.StatusBadRequest: "BAD_REQUEST", http.StatusUnauthorized: "UNAUTHORIZED",
+			http.StatusForbidden: "FORBIDDEN", http.StatusNotFound: "NOT_FOUND",
+			http.StatusMethodNotAllowed: "METHOD_NOT_ALLOWED", http.StatusConflict: "CONFLICT",
+			http.StatusTooManyRequests: "RATE_LIMITED", http.StatusInternalServerError: "SERVER_ERROR",
+			http.StatusServiceUnavailable: "MAINTENANCE",
+		}[status]
+		if code == "" {
+			code = "SERVER_ERROR"
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"ok": false, "error": code, "message": http.StatusText(status),
+		})
 		return
 	}
 	if !wantsHTML(r) {

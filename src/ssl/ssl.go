@@ -17,6 +17,10 @@ import (
 type Config struct {
 	Enabled     bool
 	CertPath    string
+	CertFile    string
+	KeyFile     string
+	FQDN        string
+	MinVersion  string
 	LetsEncrypt LetsEncryptConfig
 }
 
@@ -25,6 +29,9 @@ type LetsEncryptConfig struct {
 	Enabled         bool
 	Email           string
 	Challenge       string // http-01, tls-alpn-01, dns-01
+	Staging         bool
+	DNSProvider     string
+	DNSCredentials  map[string]string
 	DNSProviderType string
 	DNSProviderKey  string
 	RFC2136Server   string
@@ -36,13 +43,15 @@ type LetsEncryptConfig struct {
 type Manager struct {
 	config      Config
 	certManager *autocert.Manager
+	challenges  *challengeStore
 	mu          sync.RWMutex
 }
 
 // NewManager creates a new SSL manager
 func NewManager(cfg Config) *Manager {
 	return &Manager{
-		config: cfg,
+		config:     cfg,
+		challenges: newChallengeStore(),
 	}
 }
 
@@ -55,55 +64,25 @@ func (m *Manager) GetTLSConfig(domains []string) (*tls.Config, error) {
 		return nil, nil
 	}
 
-	// Check for existing certificates first (e.g., from /etc/letsencrypt/live)
-	if cert, key := m.findExistingCerts(domains); cert != "" && key != "" {
-		log.Printf("Using existing certificate: %s", cert)
-		tlsCert, err := tls.LoadX509KeyPair(cert, key)
-		if err != nil {
-			return nil, fmt.Errorf("failed to load certificate: %w", err)
-		}
-		return &tls.Config{
-			Certificates: []tls.Certificate{tlsCert},
-			MinVersion:   tls.VersionTLS12,
-		}, nil
-	}
-
-	// Use Let's Encrypt if enabled
 	if m.config.LetsEncrypt.Enabled {
-		return m.getLetsEncryptTLSConfig(domains)
+		if m.challenges == nil {
+			m.challenges = newChallengeStore()
+		}
+		return m.TLSConfig(domains), nil
 	}
-
-	// Check for manual certificates
-	if cert, key := m.findManualCerts(domains); cert != "" && key != "" {
-		log.Printf("Using manual certificate: %s", cert)
+	if cert, key, err := m.certificatePaths(domains); err == nil {
+		log.Printf("Using TLS certificate %s", cert)
 		tlsCert, err := tls.LoadX509KeyPair(cert, key)
 		if err != nil {
 			return nil, fmt.Errorf("failed to load certificate: %w", err)
 		}
-		return &tls.Config{
-			Certificates: []tls.Certificate{tlsCert},
-			MinVersion:   tls.VersionTLS12,
-		}, nil
+		minVersion := uint16(tls.VersionTLS12)
+		if strings.EqualFold(m.config.MinVersion, "TLS1.3") {
+			minVersion = tls.VersionTLS13
+		}
+		return &tls.Config{Certificates: []tls.Certificate{tlsCert}, MinVersion: minVersion}, nil
 	}
-
 	return nil, fmt.Errorf("no certificates available and Let's Encrypt not enabled")
-}
-
-// getLetsEncryptTLSConfig configures autocert for Let's Encrypt
-func (m *Manager) getLetsEncryptTLSConfig(domains []string) (*tls.Config, error) {
-	cacheDir := filepath.Join(m.config.CertPath, "autocert")
-	if err := os.MkdirAll(cacheDir, 0700); err != nil {
-		return nil, fmt.Errorf("failed to create cert cache dir: %w", err)
-	}
-
-	m.certManager = &autocert.Manager{
-		Prompt:     autocert.AcceptTOS,
-		HostPolicy: autocert.HostWhitelist(domains...),
-		Cache:      autocert.DirCache(cacheDir),
-		Email:      m.config.LetsEncrypt.Email,
-	}
-
-	return m.certManager.TLSConfig(), nil
 }
 
 // GetHTTPHandler returns HTTP handler for ACME challenges

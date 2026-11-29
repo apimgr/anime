@@ -20,7 +20,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/apimgr/anime/src/common/i18n"
+	commonoutput "github.com/apimgr/anime/src/common/output"
+	"github.com/apimgr/anime/src/updater"
 	"golang.org/x/term"
 	"gopkg.in/yaml.v3"
 )
@@ -41,46 +42,59 @@ func main() {
 }
 
 func run(args []string, out, errOut io.Writer) (runErr error) {
+	preLanguage := cliLanguageFromArgs(args)
 	fs := flag.NewFlagSet(filepath.Base(os.Args[0]), flag.ContinueOnError)
-	fs.SetOutput(errOut)
-	serverURL := fs.String("server", "", "Server base URL (required unless configured)")
-	configName := fs.String("config", "", "Configuration file or profile name")
-	output := fs.String("output", "", "Output format: table, json, yaml, plain, or csv")
-	fs.StringVar(output, "format", "", "Output format: table, json, yaml, plain, or csv")
-	showVersion := fs.Bool("version", false, "Print version")
-	fs.BoolVar(showVersion, "v", false, "Print version")
-	help := fs.Bool("help", false, "Show help")
-	fs.BoolVar(help, "h", false, "Show help")
-	debug := fs.Bool("debug", false, "Enable debug output")
-	color := fs.String("color", "auto", "Color output: auto, yes, no")
-	lang := fs.String("lang", "auto", "Language for output")
-	shell := fs.String("shell", "", "Shell integration: completions or init")
+	fs.SetOutput(io.Discard)
+	serverURL := fs.String("server", "", cliText(preLanguage, "flag_server"))
+	tokenFlag := fs.String("token", "", cliText(preLanguage, "flag_token"))
+	tokenFileFlag := fs.String("token-file", "", cliText(preLanguage, "flag_token_file"))
+	configName := fs.String("config", "", cliText(preLanguage, "flag_config"))
+	output := fs.String("output", "", cliText(preLanguage, "flag_output"))
+	fs.StringVar(output, "format", "", cliText(preLanguage, "flag_format"))
+	showVersion := fs.Bool("version", false, cliText(preLanguage, "flag_version"))
+	fs.BoolVar(showVersion, "v", false, cliText(preLanguage, "flag_version"))
+	help := fs.Bool("help", false, cliText(preLanguage, "flag_help"))
+	fs.BoolVar(help, "h", false, cliText(preLanguage, "flag_help"))
+	debug := fs.Bool("debug", false, cliText(preLanguage, "flag_debug"))
+	color := fs.String("color", "auto", cliText(preLanguage, "flag_color"))
+	lang := fs.String("lang", "auto", cliText(preLanguage, "flag_lang"))
+	shell := fs.String("shell", "", cliText(preLanguage, "flag_shell"))
+	update := fs.String("update", "", cliText(preLanguage, "flag_update"))
 	if err := fs.Parse(args); err != nil {
-		return err
+		return cliFlagParseError(preLanguage, err)
 	}
 	if *help {
-		if _, err := fmt.Fprintf(out, "Usage: %s [flags] <random|list|search> [terms]\n\n", filepath.Base(os.Args[0])); err != nil {
+		if _, err := fmt.Fprint(out, cliTextFormat(preLanguage, "help_usage", map[string]string{"binary": filepath.Base(os.Args[0])})); err != nil {
 			return err
 		}
-		fs.SetOutput(out)
-		fs.PrintDefaults()
-		if _, err := fmt.Fprintln(out, "\nCommands:\n  random       Fetch a random quote\n  list         List quotes\n  search TEXT  Search quote, anime, and character text"); err != nil {
+		if err := printCLIFlagDefaults(out, fs); err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintln(out, cliText(preLanguage, "help_commands")); err != nil {
 			return err
 		}
 		return nil
 	}
 	if *showVersion {
-		_, err := fmt.Fprintf(out, "%s %s (%s) built %s\n", filepath.Base(os.Args[0]), Version, CommitID, clientBuildDate())
+		_, err := fmt.Fprint(out, cliTextFormat(preLanguage, "version_line", map[string]string{"binary": filepath.Base(os.Args[0]), "version": Version, "commit": CommitID, "date": clientBuildDate(preLanguage)}))
 		return err
 	}
 	if *shell != "" {
-		return printClientShell(out, *shell, fs.Args())
+		return printClientShell(out, *shell, fs.Args(), preLanguage)
 	}
-	settings, err := loadCLIConfigFile(*configName)
+	if *update != "" && *update != "check" && *update != "yes" {
+		return cliError(preLanguage, "update_option", nil)
+	}
+	settings, err := loadCLIConfigFile(*configName, preLanguage)
 	if err != nil {
 		return err
 	}
-	logFile, err := initClientLog(settings)
+	*lang = resolveCLILanguage(*lang, settings.Lang)
+	token, err := resolveCLIToken(*settings, *tokenFlag, *tokenFileFlag, *lang)
+	if err != nil {
+		return err
+	}
+	logFile, err := initClientLog(settings, *lang)
 	if err != nil {
 		return err
 	}
@@ -91,7 +105,7 @@ func run(args []string, out, errOut io.Writer) (runErr error) {
 			log.New(logFile, "", log.LstdFlags|log.LUTC).Print("command completed")
 		}
 		if closeErr := logFile.Close(); runErr == nil && closeErr != nil {
-			runErr = fmt.Errorf("close CLI log: %w", closeErr)
+			runErr = cliError(*lang, "operation_failed", map[string]string{"operation": "close CLI log", "error": closeErr.Error()})
 		}
 	}()
 	flagSet := make(map[string]bool)
@@ -123,7 +137,7 @@ func run(args []string, out, errOut io.Writer) (runErr error) {
 	if value := os.Getenv("ANIME_SERVER_RETRY"); value != "" {
 		retry, err := strconv.Atoi(value)
 		if err != nil {
-			return errors.New("ANIME_SERVER_RETRY must be an integer")
+			return cliError(*lang, "env_integer", map[string]string{"name": "ANIME_SERVER_RETRY"})
 		}
 		settings.Server.Retry = retry
 	}
@@ -134,27 +148,10 @@ func run(args []string, out, errOut io.Writer) (runErr error) {
 		settings.Debug = value == "true" || value == "1"
 	}
 	if *output != "table" && *output != "json" && *output != "yaml" && *output != "plain" && *output != "csv" {
-		return errors.New("--output must be table, json, yaml, plain, or csv")
+		return cliError(*lang, "output_option", nil)
 	}
 	if *color != "auto" && *color != "yes" && *color != "no" {
-		return errors.New("--color must be auto, yes, or no")
-	}
-	if os.Getenv("NO_COLOR") != "" && *color == "auto" {
-		*color = "no"
-	}
-	if *lang == "auto" {
-		*lang = settings.Lang
-	}
-	if *lang == "" || *lang == "auto" {
-		*lang = os.Getenv("LC_ALL")
-		if *lang == "" {
-			*lang = os.Getenv("LANG")
-		}
-	}
-	if canonical, ok := i18n.CanonicalLanguage(*lang); ok {
-		*lang = canonical
-	} else {
-		*lang = "en"
+		return cliError(*lang, "color_option", nil)
 	}
 	if *serverURL == "" {
 		*serverURL = os.Getenv("ANIME_SERVER_PRIMARY")
@@ -163,84 +160,161 @@ func run(args []string, out, errOut io.Writer) (runErr error) {
 		*serverURL = settings.Server.Primary
 	}
 	if *serverURL == "" {
-		return errors.New("server URL is required; use --server, ANIME_SERVER_PRIMARY, or configure server.primary in cli.yml")
+		if fs.NArg() == 0 && isTerminal() {
+			configuredURL, promptErr := promptForServerURL(os.Stdin, out, *lang)
+			if promptErr != nil {
+				return promptErr
+			}
+			*serverURL = configuredURL
+			settings.Server.Primary = configuredURL
+			if err := saveCLIConfigAt(settings, *configName, *lang); err != nil {
+				return err
+			}
+		} else {
+			return cliError(*lang, "server_required", nil)
+		}
 	}
 	base, err := url.Parse(*serverURL)
 	if err != nil || (base.Scheme != "https" && base.Scheme != "http") || base.Host == "" || base.User != nil || base.Fragment != "" {
-		return errors.New("server URL must be an absolute http or https URL without credentials or fragment")
+		return cliError(*lang, "server_url", nil)
 	}
 	if settings.Server.Primary == "" && (*serverURL != "") {
 		settings.Server.Primary = *serverURL
-		if err := saveCLIConfigAt(settings, *configName); err != nil {
+		if err := saveCLIConfigAt(settings, *configName, *lang); err != nil {
+			return err
+		}
+	}
+	if *update != "" || fs.NArg() == 0 || *serverURL != "" {
+		updateAction, updateErr := checkCLIUpdate(*serverURL, settings.Server.Timeout, *lang)
+		if updateErr != nil {
+			if cliErrorKey(updateErr) == "update_too_old" {
+				required := cliErrorValue(updateErr, "version")
+				log.New(logFile, "", log.LstdFlags|log.LUTC).Printf("event=cli.update_forced current_version=%q required_version=%q", Version, required)
+				return updateErr
+			}
+			if *update != "" {
+				return updateErr
+			}
+			if _, writeErr := fmt.Fprintln(errOut, cliTextFormat(*lang, "update_check_unavailable", map[string]string{"error": updateErr.Error()})); writeErr != nil {
+				return writeErr
+			}
+		} else if updateAction != nil {
+			if *update == "check" {
+				_, err := fmt.Fprintln(out, cliTextFormat(*lang, "update_available", map[string]string{"version": updateAction.Version, "current": Version}))
+				return err
+			}
+			install := false
+			if isTerminal() {
+				install, err = confirmCLIUpdate(out, updateAction.Version, *lang)
+				if err != nil {
+					return err
+				}
+			} else if *update == "yes" && settings.Update.Auto {
+				install = true
+			}
+			if *update == "yes" && !isTerminal() && !settings.Update.Auto {
+				return cliError(*lang, "update_auto_required", nil)
+			}
+			if install {
+				if err := installCLIUpdate(*serverURL, settings.Server.Timeout, *lang, token, *updateAction); err != nil {
+					if cliErrorKey(err) == "update_checksum_invalid" {
+						log.New(logFile, "", log.LstdFlags|log.LUTC).Printf("event=cli.update_checksum_invalid version=%q platform=%q", updateAction.Version, runtime.GOOS+"-"+runtime.GOARCH)
+					}
+					return err
+				}
+				log.New(logFile, "", log.LstdFlags|log.LUTC).Printf("event=cli.update_completed old_version=%q new_version=%q platform=%q", Version, updateAction.Version, runtime.GOOS+"-"+runtime.GOARCH)
+				if _, err := fmt.Fprintln(errOut, cliTextFormat(*lang, "update_completed", map[string]string{"old_version": Version, "new_version": updateAction.Version, "platform": runtime.GOOS + "-" + runtime.GOARCH})); err != nil {
+					return err
+				}
+				if _, err := fmt.Fprintln(errOut, cliTextFormat(*lang, "restarting", map[string]string{"version": updateAction.Version})); err != nil {
+					return err
+				}
+				return updater.RestartSelf(stripCLIUpdateYes(os.Args[1:]))
+			}
+			if updateAction.Forced {
+				log.New(logFile, "", log.LstdFlags|log.LUTC).Printf("event=cli.update_forced current_version=%q required_version=%q", Version, updateAction.Minimum)
+				return forcedCLIUpdateError(updateAction.Minimum, *lang)
+			}
+		} else if *update == "check" {
+			_, err := fmt.Fprintln(out, cliTextFormat(*lang, "up_to_date", map[string]string{"version": Version}))
+			return err
+		} else if *update == "yes" && fs.NArg() == 0 {
+			_, err := fmt.Fprintln(out, cliTextFormat(*lang, "up_to_date", map[string]string{"version": Version}))
 			return err
 		}
 	}
 	if fs.NArg() == 0 && isTerminal() && settings.TUI.Enabled {
-		return runTUI(*serverURL, settings.Server.APIVersion, settings.Server.Timeout, *lang, settings.TUI.Theme, settings.TUI.Mouse, settings.TUI.Unicode)
+		return runTUI(*serverURL, settings.Server.APIVersion, settings.Server.Timeout, *lang, settings.TUI.Theme, settings.TUI.Mouse, settings.TUI.Unicode, token)
 	}
 	if fs.NArg() == 0 {
-		return errors.New("command required: random, list, or search")
+		return cliError(*lang, "command_required", nil)
 	}
 	if !validAPIVersion(settings.Server.APIVersion) {
-		return errors.New("server.api_version must use the form v followed by a version number")
+		return cliError(*lang, "api_version", nil)
 	}
 	endpoint := "/api/" + settings.Server.APIVersion + "/random"
 	query := url.Values{}
+	statusCommand := fs.Arg(0) == "status"
 	switch fs.Arg(0) {
 	case "random":
+	case "status":
+		endpoint = "/api/" + settings.Server.APIVersion + "/server/healthz"
 	case "list":
 		endpoint = "/api/" + settings.Server.APIVersion + "/quotes"
 	case "search":
 		if fs.NArg() < 2 {
-			return errors.New("search requires a query")
+			return cliError(*lang, "search_query_required", nil)
 		}
 		endpoint = "/api/" + settings.Server.APIVersion + "/quotes"
 		query.Set("q", strings.Join(fs.Args()[1:], " "))
 	default:
-		return fmt.Errorf("unknown command %q; use random, list, or search", fs.Arg(0))
+		return cliError(*lang, "unknown_command", map[string]string{"command": fs.Arg(0)})
 	}
 	base.Path = strings.TrimRight(base.Path, "/") + endpoint
 	base.RawQuery = query.Encode()
 	timeout, err := time.ParseDuration(settings.Server.Timeout)
 	if err != nil || timeout <= 0 {
-		return errors.New("server.timeout must be a positive duration")
+		return cliError(*lang, "positive_duration", map[string]string{"field": "server.timeout"})
 	}
 	if settings.Server.Retry < 0 {
-		return errors.New("server.retry must not be negative")
+		return cliError(*lang, "nonnegative_value", map[string]string{"field": "server.retry"})
 	}
 	retryDelay, err := time.ParseDuration(settings.Server.RetryDelay)
 	if err != nil || retryDelay < 0 {
-		return errors.New("server.retry_delay must be a non-negative duration")
+		return cliError(*lang, "nonnegative_duration", map[string]string{"field": "server.retry_delay"})
 	}
 	requestURL := base.String()
 	cacheDir := cliCacheDirectory()
 	cacheTTL, err := time.ParseDuration(settings.Cache.TTL)
 	if err != nil || cacheTTL < 0 {
-		return errors.New("cache.ttl must be a non-negative duration")
+		return cliError(*lang, "nonnegative_duration", map[string]string{"field": "cache.ttl"})
 	}
-	cacheLimit, err := parseByteSize(settings.Cache.MaxSize)
+	cacheLimit, err := parseByteSize(settings.Cache.MaxSize, *lang)
 	if err != nil {
-		return fmt.Errorf("cache.max_size: %w", err)
+		return cliError(*lang, "invalid_size", map[string]string{"field": "cache.max_size", "error": err.Error()})
 	}
 	var body []byte
-	if settings.Cache.Enabled && fs.Arg(0) != "random" {
-		body, err = readCachedResponse(cacheDir, requestURL, cacheTTL)
+	if settings.Cache.Enabled && fs.Arg(0) != "random" && !statusCommand {
+		body, err = readCachedResponse(cacheDir, requestURL, cacheTTL, *lang)
 		if err != nil {
 			return err
 		}
 	}
 	if body == nil {
 		if !settings.Output.Quiet && (*debug || settings.Debug || settings.Output.Verbose || os.Getenv("ANIME_DEBUG") == "true") {
-			if _, err := fmt.Fprintf(errOut, "GET %s\n", requestURL); err != nil {
+			if _, err := fmt.Fprintln(errOut, cliTextFormat(*lang, "debug_request", map[string]string{"method": "GET", "url": requestURL})); err != nil {
 				return err
 			}
 		}
-		body, err = fetchResponse(requestURL, timeout, settings.Server.Retry, retryDelay, *lang)
+		body, err = fetchResponse(requestURL, timeout, settings.Server.Retry, retryDelay, *lang, token)
 		if err != nil {
-			return fmt.Errorf("request failed: %w", err)
+			if cliErrorKey(err) == "http_status" {
+				return err
+			}
+			return cliError(*lang, "request_failed", map[string]string{"error": err.Error()})
 		}
-		if settings.Cache.Enabled && fs.Arg(0) != "random" {
-			if err := storeCachedResponse(cacheDir, requestURL, body, cacheLimit); err != nil {
+		if settings.Cache.Enabled && fs.Arg(0) != "random" && !statusCommand {
+			if err := storeCachedResponse(cacheDir, requestURL, body, cacheLimit, *lang); err != nil {
 				return err
 			}
 		}
@@ -251,18 +325,95 @@ func run(args []string, out, errOut io.Writer) (runErr error) {
 	}
 	var value interface{}
 	if err := json.Unmarshal(body, &value); err != nil {
-		return fmt.Errorf("invalid JSON response: %w", err)
+		return cliError(*lang, "invalid_json", map[string]string{"error": err.Error()})
 	}
-	useColor := *color == "yes" || (*color == "auto" && isTerminal())
-	if os.Getenv("NO_COLOR") != "" {
-		useColor = false
+	useColor := false
+	switch *color {
+	case "yes":
+		useColor = true
+	case "auto":
+		useColor = commonoutput.ColorEnabled(nil)
 	}
-	return renderFormat(out, value, *output, useColor)
+	if statusCommand {
+		return renderStatus(out, value, *output, useColor, *lang)
+	}
+	return renderFormat(out, value, *output, useColor, *lang)
 }
 
-func render(out io.Writer, value interface{}) error {
+func renderStatus(out io.Writer, value interface{}, format string, useColor bool, languages ...string) error {
+	language := cliLanguageOrDefault(languages)
+	statusResponse, ok := value.(map[string]interface{})
+	if !ok {
+		return cliError(language, "unexpected_response", nil)
+	}
+	status, ok := statusResponse["status"].(string)
+	if !ok || strings.TrimSpace(status) == "" {
+		return cliError(language, "unexpected_response", nil)
+	}
+	switch format {
+	case "json":
+		encoder := json.NewEncoder(out)
+		encoder.SetIndent("", "  ")
+		return encoder.Encode(statusResponse)
+	case "yaml":
+		return yaml.NewEncoder(out).Encode(statusResponse)
+	case "csv":
+		writer := csv.NewWriter(out)
+		if err := writer.Write([]string{"status"}); err != nil {
+			return err
+		}
+		if err := writer.Write([]string{status}); err != nil {
+			return err
+		}
+		writer.Flush()
+		return writer.Error()
+	case "plain":
+		_, err := fmt.Fprintln(out, status)
+		return err
+	case "table":
+		message := cliTextFormat(language, "status_summary", map[string]string{"status": status})
+		if useColor {
+			message = "\033[1m" + message + "\033[0m"
+		}
+		_, err := fmt.Fprintln(out, message)
+		return err
+	default:
+		return cliError(language, "unsupported_output", map[string]string{"format": format})
+	}
+}
+
+func printCLIFlagDefaults(out io.Writer, flags *flag.FlagSet) error {
+	valueNames := map[string]string{
+		"server": "URL", "token": "TOKEN", "token-file": "FILE", "config": "NAME",
+		"output": "FORMAT", "format": "FORMAT", "color": "{auto|yes|no}", "lang": "CODE",
+		"shell": "COMMAND", "update": "check|yes",
+	}
+	var writeErr error
+	flags.VisitAll(func(item *flag.Flag) {
+		if writeErr != nil {
+			return
+		}
+		label := "--" + item.Name
+		switch item.Name {
+		case "help", "version":
+			return
+		case "h":
+			label = "-h, --help"
+		case "v":
+			label = "-v, --version"
+		}
+		if valueName := valueNames[item.Name]; valueName != "" {
+			label += " " + valueName
+		}
+		_, writeErr = fmt.Fprintf(out, "%-38s - %s\n", label, item.Usage)
+	})
+	return writeErr
+}
+
+func render(out io.Writer, value interface{}, languages ...string) error {
+	language := cliLanguageOrDefault(languages)
 	writeQuote := func(item map[string]interface{}) error {
-		_, err := fmt.Fprintf(out, "Quote: %v\nCharacter: %v\nAnime: %v\n\n", item["quote"], item["character"], item["anime"])
+		_, err := fmt.Fprint(out, cliTextFormat(language, "quote_labels", map[string]string{"quote": fmt.Sprint(item["quote"]), "character": fmt.Sprint(item["character"]), "anime": fmt.Sprint(item["anime"])}))
 		return err
 	}
 	if envelope, ok := value.(map[string]interface{}); ok {
@@ -282,12 +433,13 @@ func render(out io.Writer, value interface{}) error {
 			}
 		}
 	default:
-		return errors.New("unexpected server response")
+		return cliError(language, "unexpected_response", nil)
 	}
 	return nil
 }
 
-func renderFormat(out io.Writer, value interface{}, format string, useColor bool) error {
+func renderFormat(out io.Writer, value interface{}, format string, useColor bool, languages ...string) error {
+	language := cliLanguageOrDefault(languages)
 	if envelope, ok := value.(map[string]interface{}); ok {
 		if data, exists := envelope["data"]; exists {
 			value = data
@@ -298,9 +450,9 @@ func renderFormat(out io.Writer, value interface{}, format string, useColor bool
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(value)
 	}
-	quotes, err := responseQuotes(value)
+	quotes, err := responseQuotes(value, language)
 	if err != nil {
-		return err
+		return cliError(language, "unexpected_response", map[string]string{"error": err.Error()})
 	}
 	switch format {
 	case "plain":
@@ -312,7 +464,7 @@ func renderFormat(out io.Writer, value interface{}, format string, useColor bool
 		return nil
 	case "csv":
 		writer := csv.NewWriter(out)
-		if err := writer.Write([]string{"anime", "character", "quote"}); err != nil {
+		if err := writer.Write([]string{cliText(language, "table_anime"), cliText(language, "table_character"), cliText(language, "table_quote")}); err != nil {
 			return err
 		}
 		for _, quote := range quotes {
@@ -325,7 +477,7 @@ func renderFormat(out io.Writer, value interface{}, format string, useColor bool
 	case "yaml":
 		return yaml.NewEncoder(out).Encode(value)
 	case "table":
-		header := "ANIME\tCHARACTER\tQUOTE"
+		header := strings.Join([]string{strings.ToUpper(cliText(language, "table_anime")), strings.ToUpper(cliText(language, "table_character")), strings.ToUpper(cliText(language, "table_quote"))}, "\t")
 		if useColor {
 			header = "\033[1m" + header + "\033[0m"
 		}
@@ -339,12 +491,13 @@ func renderFormat(out io.Writer, value interface{}, format string, useColor bool
 		}
 		return nil
 	default:
-		return fmt.Errorf("unsupported output format %q", format)
+		return cliError(language, "unsupported_output", map[string]string{"format": format})
 	}
 }
 
-func fetchResponse(requestURL string, timeout time.Duration, retries int, retryDelay time.Duration, lang string) ([]byte, error) {
+func fetchResponse(requestURL string, timeout time.Duration, retries int, retryDelay time.Duration, lang, token string) ([]byte, error) {
 	client := &http.Client{Timeout: timeout}
+	token = strings.TrimSpace(token)
 	var lastErr error
 	for attempt := 0; attempt <= retries; attempt++ {
 		request, err := http.NewRequest(http.MethodGet, requestURL, nil)
@@ -354,6 +507,9 @@ func fetchResponse(requestURL string, timeout time.Duration, retries int, retryD
 		request.Header.Set("Accept", "application/json")
 		request.Header.Set("Accept-Language", lang)
 		request.Header.Set("User-Agent", projectName+"-cli/"+Version)
+		if token != "" {
+			request.Header.Set("Authorization", "Bearer "+token)
+		}
 		response, err := client.Do(request)
 		if err != nil {
 			lastErr = err
@@ -367,7 +523,7 @@ func fetchResponse(requestURL string, timeout time.Duration, retries int, retryD
 			} else if response.StatusCode >= 200 && response.StatusCode < 300 {
 				return body, nil
 			} else {
-				lastErr = fmt.Errorf("server returned %s", response.Status)
+				lastErr = cliError(lang, "http_status", map[string]string{"status": strconv.Itoa(response.StatusCode)})
 				if response.StatusCode < 500 || response.StatusCode > 599 {
 					return nil, lastErr
 				}
@@ -378,6 +534,24 @@ func fetchResponse(requestURL string, timeout time.Duration, retries int, retryD
 		}
 	}
 	return nil, lastErr
+}
+
+func resolveCLIToken(settings cliSettings, tokenFlag, tokenFileFlag, lang string) (string, error) {
+	if tokenFlag != "" {
+		return strings.TrimSpace(tokenFlag), nil
+	}
+	tokenFile := tokenFileFlag
+	if tokenFile == "" {
+		tokenFile = settings.Auth.TokenFile
+	}
+	if tokenFile != "" {
+		data, err := os.ReadFile(tokenFile)
+		if err != nil {
+			return "", cliError(lang, "operation_failed", map[string]string{"operation": "read auth.token_file", "error": err.Error()})
+		}
+		return strings.TrimSpace(string(data)), nil
+	}
+	return strings.TrimSpace(settings.Auth.Token), nil
 }
 
 func validAPIVersion(version string) bool {
@@ -405,7 +579,8 @@ func cachePath(cacheDir, requestURL string) string {
 	return filepath.Join(cacheDir, hex.EncodeToString(hash[:])+".cache")
 }
 
-func readCachedResponse(cacheDir, requestURL string, ttl time.Duration) ([]byte, error) {
+func readCachedResponse(cacheDir, requestURL string, ttl time.Duration, languages ...string) ([]byte, error) {
+	language := cliLanguageOrDefault(languages)
 	if cacheDir == "" || ttl == 0 {
 		return nil, nil
 	}
@@ -415,28 +590,29 @@ func readCachedResponse(cacheDir, requestURL string, ttl time.Duration) ([]byte,
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("inspect cached response: %w", err)
+		return nil, cliError(language, "operation_failed", map[string]string{"operation": "inspect cached response", "error": err.Error()})
 	}
 	if time.Since(info.ModTime()) > ttl {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("remove expired cached response: %w", err)
+			return nil, cliError(language, "operation_failed", map[string]string{"operation": "remove expired cached response", "error": err.Error()})
 		}
 		return nil, nil
 	}
 	body, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("read cached response: %w", err)
+		return nil, cliError(language, "operation_failed", map[string]string{"operation": "read cached response", "error": err.Error()})
 	}
 	return body, nil
 }
 
-func storeCachedResponse(cacheDir, requestURL string, body []byte, maxSize int64) error {
+func storeCachedResponse(cacheDir, requestURL string, body []byte, maxSize int64, languages ...string) error {
+	language := cliLanguageOrDefault(languages)
 	if cacheDir == "" || maxSize == 0 || int64(len(body)) > maxSize {
 		return nil
 	}
 	entries, err := os.ReadDir(cacheDir)
 	if err != nil {
-		return fmt.Errorf("list response cache: %w", err)
+		return cliError(language, "operation_failed", map[string]string{"operation": "list response cache", "error": err.Error()})
 	}
 	type cacheEntry struct {
 		path string
@@ -451,7 +627,7 @@ func storeCachedResponse(cacheDir, requestURL string, body []byte, maxSize int64
 		}
 		info, err := entry.Info()
 		if err != nil {
-			return fmt.Errorf("inspect response cache: %w", err)
+			return cliError(language, "operation_failed", map[string]string{"operation": "inspect response cache", "error": err.Error()})
 		}
 		cached = append(cached, cacheEntry{path: filepath.Join(cacheDir, entry.Name()), size: info.Size(), mod: info.ModTime()})
 		total += info.Size()
@@ -471,7 +647,7 @@ func storeCachedResponse(cacheDir, requestURL string, body []byte, maxSize int64
 				continue
 			}
 			if err := os.Remove(item.path); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("evict response cache: %w", err)
+				return cliError(language, "operation_failed", map[string]string{"operation": "evict response cache", "error": err.Error()})
 			}
 			needed -= item.size
 			if needed <= 0 {
@@ -480,15 +656,16 @@ func storeCachedResponse(cacheDir, requestURL string, body []byte, maxSize int64
 		}
 	}
 	if err := os.WriteFile(path, body, 0600); err != nil {
-		return fmt.Errorf("write response cache: %w", err)
+		return cliError(language, "operation_failed", map[string]string{"operation": "write response cache", "error": err.Error()})
 	}
 	return nil
 }
 
-func parseByteSize(value string) (int64, error) {
+func parseByteSize(value string, languages ...string) (int64, error) {
+	language := cliLanguageOrDefault(languages)
 	value = strings.TrimSpace(strings.ToUpper(value))
 	if value == "" {
-		return 0, errors.New("value is empty")
+		return 0, cliError(language, "size_empty", nil)
 	}
 	multiplier := int64(1)
 	switch {
@@ -506,12 +683,13 @@ func parseByteSize(value string) (int64, error) {
 	}
 	amount, err := strconv.ParseInt(value, 10, 64)
 	if err != nil || amount < 0 || amount > int64(^uint64(0)>>1)/multiplier {
-		return 0, errors.New("value must be a non-negative byte size")
+		return 0, cliError(language, "size_invalid", nil)
 	}
 	return amount * multiplier, nil
 }
 
-func responseQuotes(value interface{}) ([]quoteRecord, error) {
+func responseQuotes(value interface{}, languages ...string) ([]quoteRecord, error) {
+	language := cliLanguageOrDefault(languages)
 	decode := func(value interface{}) (quoteRecord, error) {
 		encoded, err := json.Marshal(value)
 		if err != nil {
@@ -538,7 +716,7 @@ func responseQuotes(value interface{}) ([]quoteRecord, error) {
 		}
 		return quotes, nil
 	default:
-		return nil, errors.New("unexpected server response")
+		return nil, cliError(language, "unexpected_response", nil)
 	}
 }
 
@@ -587,15 +765,16 @@ type cliSettings struct {
 	Debug bool `yaml:"debug"`
 }
 
-func cliDirectories() (string, []string, error) {
+func cliDirectories(languages ...string) (string, []string, error) {
+	language := cliLanguageOrDefault(languages)
 	base, err := os.UserConfigDir()
 	if err != nil {
-		return "", nil, err
+		return "", nil, cliError(language, "operation_failed", map[string]string{"operation": "resolve user configuration directory", "error": err.Error()})
 	}
 	if runtime.GOOS != "windows" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return "", nil, err
+			return "", nil, cliError(language, "operation_failed", map[string]string{"operation": "resolve user home directory", "error": err.Error()})
 		}
 		base = filepath.Join(home, ".config")
 	}
@@ -603,13 +782,13 @@ func cliDirectories() (string, []string, error) {
 	if runtime.GOOS == "windows" {
 		localBase := os.Getenv("LOCALAPPDATA")
 		if localBase == "" {
-			return "", nil, errors.New("LOCALAPPDATA is not set")
+			return "", nil, cliError(language, "environment_missing", map[string]string{"name": "LOCALAPPDATA"})
 		}
 		return filepath.Join(configDir, "cli.yml"), []string{configDir, filepath.Join(localBase, "apimgr", "anime", "data"), filepath.Join(localBase, "apimgr", "anime", "cache"), filepath.Join(localBase, "apimgr", "anime", "log")}, nil
 	}
 	dataBase, err := os.UserHomeDir()
 	if err != nil {
-		return "", nil, err
+		return "", nil, cliError(language, "operation_failed", map[string]string{"operation": "resolve user data directory", "error": err.Error()})
 	}
 	return filepath.Join(configDir, "cli.yml"), []string{configDir, filepath.Join(dataBase, ".local", "share", "apimgr", "anime"), filepath.Join(dataBase, ".cache", "apimgr", "anime"), filepath.Join(dataBase, ".local", "log", "apimgr", "anime")}, nil
 }
@@ -618,21 +797,22 @@ func loadCLIConfig() (*cliSettings, error) {
 	return loadCLIConfigFile("")
 }
 
-func loadCLIConfigFile(configName string) (*cliSettings, error) {
-	path, dirs, err := cliDirectories()
+func loadCLIConfigFile(configName string, languages ...string) (*cliSettings, error) {
+	language := cliLanguageOrDefault(languages)
+	path, dirs, err := cliDirectories(language)
 	if err != nil {
 		return nil, err
 	}
 	for _, dir := range dirs {
 		if err := os.MkdirAll(dir, 0700); err != nil {
-			return nil, fmt.Errorf("create user directory: %w", err)
+			return nil, cliError(language, "operation_failed", map[string]string{"operation": "create user directory", "error": err.Error()})
 		}
 		if err := os.Chmod(dir, 0700); err != nil {
-			return nil, fmt.Errorf("secure user directory: %w", err)
+			return nil, cliError(language, "operation_failed", map[string]string{"operation": "secure user directory", "error": err.Error()})
 		}
 	}
 	if configName != "" {
-		path, err = resolveCLIConfigPath(path, configName)
+		path, err = resolveCLIConfigPath(path, configName, language)
 		if err != nil {
 			return nil, err
 		}
@@ -641,15 +821,15 @@ func loadCLIConfigFile(configName string) (*cliSettings, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		if configName != "" {
-			return nil, fmt.Errorf("configuration file %q does not exist", path)
+			return nil, cliError(language, "config_missing", map[string]string{"path": path})
 		}
-		return settings, saveCLIConfigAt(settings, "")
+		return settings, saveCLIConfigAt(settings, "", language)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read cli.yml: %w", err)
+		return nil, cliError(language, "operation_failed", map[string]string{"operation": "read cli.yml", "error": err.Error()})
 	}
 	if err := yaml.Unmarshal(data, settings); err != nil {
-		return nil, fmt.Errorf("parse cli.yml: %w", err)
+		return nil, cliError(language, "config_parse", map[string]string{"error": err.Error()})
 	}
 	return settings, nil
 }
@@ -678,21 +858,22 @@ func defaultCLISettings() *cliSettings {
 	return settings
 }
 
-func initClientLog(settings *cliSettings) (*os.File, error) {
+func initClientLog(settings *cliSettings, languages ...string) (*os.File, error) {
+	language := cliLanguageOrDefault(languages)
 	level := strings.ToLower(settings.Logging.Level)
 	if level != "debug" && level != "info" && level != "warn" && level != "error" {
-		return nil, errors.New("logging.level must be debug, info, warn, or error")
+		return nil, cliError(language, "logging_level", nil)
 	}
 	if settings.Logging.MaxFiles < 0 {
-		return nil, errors.New("logging.max_files must not be negative")
+		return nil, cliError(language, "nonnegative_value", map[string]string{"field": "logging.max_files"})
 	}
-	maxSize, err := parseByteSize(settings.Logging.MaxSize)
+	maxSize, err := parseByteSize(settings.Logging.MaxSize, language)
 	if err != nil || maxSize == 0 {
-		return nil, errors.New("logging.max_size must be a positive byte size")
+		return nil, cliError(language, "positive_size", map[string]string{"field": "logging.max_size"})
 	}
 	path := settings.Logging.File
 	if path == "" {
-		_, dirs, err := cliDirectories()
+		_, dirs, err := cliDirectories(language)
 		if err != nil {
 			return nil, err
 		}
@@ -701,60 +882,62 @@ func initClientLog(settings *cliSettings) (*os.File, error) {
 	dir := filepath.Dir(path)
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
 		if err := os.MkdirAll(dir, 0700); err != nil {
-			return nil, fmt.Errorf("create CLI log directory: %w", err)
+			return nil, cliError(language, "operation_failed", map[string]string{"operation": "create CLI log directory", "error": err.Error()})
 		}
 		if err := os.Chmod(dir, 0700); err != nil {
-			return nil, fmt.Errorf("secure CLI log directory: %w", err)
+			return nil, cliError(language, "operation_failed", map[string]string{"operation": "secure CLI log directory", "error": err.Error()})
 		}
 	} else if err != nil {
-		return nil, fmt.Errorf("inspect CLI log directory: %w", err)
+		return nil, cliError(language, "operation_failed", map[string]string{"operation": "inspect CLI log directory", "error": err.Error()})
 	}
 	if info, err := os.Stat(path); err == nil && info.Size() >= maxSize {
-		if err := rotateClientLog(path, settings.Logging.MaxFiles); err != nil {
+		if err := rotateClientLog(path, settings.Logging.MaxFiles, language); err != nil {
 			return nil, err
 		}
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("inspect CLI log: %w", err)
+		return nil, cliError(language, "operation_failed", map[string]string{"operation": "inspect CLI log", "error": err.Error()})
 	}
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
-		return nil, fmt.Errorf("open CLI log: %w", err)
+		return nil, cliError(language, "operation_failed", map[string]string{"operation": "open CLI log", "error": err.Error()})
 	}
 	if err := file.Chmod(0600); err != nil {
 		_ = file.Close()
-		return nil, fmt.Errorf("secure CLI log: %w", err)
+		return nil, cliError(language, "operation_failed", map[string]string{"operation": "secure CLI log", "error": err.Error()})
 	}
 	return file, nil
 }
 
-func rotateClientLog(logPath string, maxFiles int) error {
+func rotateClientLog(logPath string, maxFiles int, languages ...string) error {
+	language := cliLanguageOrDefault(languages)
 	if maxFiles == 0 {
 		if err := os.Truncate(logPath, 0); err != nil {
-			return fmt.Errorf("truncate CLI log: %w", err)
+			return cliError(language, "operation_failed", map[string]string{"operation": "truncate CLI log", "error": err.Error()})
 		}
 		return nil
 	}
 	if err := os.Remove(logPath + "." + strconv.Itoa(maxFiles)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("remove old CLI log: %w", err)
+		return cliError(language, "operation_failed", map[string]string{"operation": "remove old CLI log", "error": err.Error()})
 	}
 	for index := maxFiles - 1; index >= 1; index-- {
 		oldPath := logPath + "." + strconv.Itoa(index)
 		newPath := logPath + "." + strconv.Itoa(index+1)
 		if err := os.Rename(oldPath, newPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("rotate CLI log: %w", err)
+			return cliError(language, "operation_failed", map[string]string{"operation": "rotate CLI log", "error": err.Error()})
 		}
 	}
 	if err := os.Rename(logPath, logPath+".1"); err != nil {
-		return fmt.Errorf("rotate CLI log: %w", err)
+		return cliError(language, "operation_failed", map[string]string{"operation": "rotate CLI log", "error": err.Error()})
 	}
 	return nil
 }
 
-func resolveCLIConfigPath(defaultPath, name string) (string, error) {
+func resolveCLIConfigPath(defaultPath, name string, languages ...string) (string, error) {
+	language := cliLanguageOrDefault(languages)
 	if strings.HasPrefix(name, "~/") {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return "", err
+			return "", cliError(language, "operation_failed", map[string]string{"operation": "resolve user home directory", "error": err.Error()})
 		}
 		name = filepath.Join(home, name[2:])
 	}
@@ -765,7 +948,7 @@ func resolveCLIConfigPath(defaultPath, name string) (string, error) {
 		return name, nil
 	}
 	if filepath.Ext(name) != "" {
-		return "", errors.New("configuration profile must use .yml or .yaml")
+		return "", cliError(language, "config_extension", nil)
 	}
 	if _, err := os.Stat(name + ".yml"); err == nil {
 		return name + ".yml", nil
@@ -780,13 +963,14 @@ func saveCLIConfig(settings *cliSettings) error {
 	return saveCLIConfigAt(settings, "")
 }
 
-func saveCLIConfigAt(settings *cliSettings, configName string) error {
-	path, _, err := cliDirectories()
+func saveCLIConfigAt(settings *cliSettings, configName string, languages ...string) error {
+	language := cliLanguageOrDefault(languages)
+	path, _, err := cliDirectories(language)
 	if err != nil {
 		return err
 	}
 	if configName != "" {
-		path, err = resolveCLIConfigPath(path, configName)
+		path, err = resolveCLIConfigPath(path, configName, language)
 		if err != nil {
 			return err
 		}
@@ -796,24 +980,28 @@ func saveCLIConfigAt(settings *cliSettings, configName string) error {
 		return err
 	}
 	if err := os.WriteFile(path, data, 0600); err != nil {
-		return fmt.Errorf("write cli.yml: %w", err)
+		return cliError(language, "operation_failed", map[string]string{"operation": "write cli.yml", "error": err.Error()})
 	}
-	return os.Chmod(path, 0600)
+	if err := os.Chmod(path, 0600); err != nil {
+		return cliError(language, "operation_failed", map[string]string{"operation": "secure cli.yml", "error": err.Error()})
+	}
+	return nil
 }
 
 func isTerminal() bool {
 	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
 }
 
-func clientBuildDate() string {
+func clientBuildDate(languages ...string) string {
 	seconds, err := strconv.ParseInt(BuildEpoch, 10, 64)
 	if err != nil || seconds <= 0 {
-		return "N/A"
+		return cliText(cliLanguageOrDefault(languages), "not_available")
 	}
 	return time.Unix(seconds, 0).UTC().Format(time.RFC3339)
 }
 
-func printClientShell(out io.Writer, command string, args []string) error {
+func printClientShell(out io.Writer, command string, args []string, languages ...string) error {
+	language := cliLanguageOrDefault(languages)
 	shell := ""
 	if len(args) > 0 {
 		shell = args[0]
@@ -839,37 +1027,53 @@ func printClientShell(out io.Writer, command string, args []string) error {
 			_, err := fmt.Fprintf(out, "Invoke-Expression (& %s --shell completions powershell)\n", name)
 			return err
 		default:
-			return fmt.Errorf("unsupported shell %q", shell)
+			return cliError(language, "unsupported_shell", map[string]string{"shell": shell})
 		}
 	}
 	if command != "completions" {
-		return errors.New("--shell expects completions or init")
+		return cliError(language, "shell_operation", nil)
 	}
-	commands := "random list search"
-	flags := "--server --config --output --format --color --lang --shell --debug --help --version"
+	commands := "random list search status"
+	flags := "--server --token --token-file --config --output --format --color --lang --shell --debug --help --version"
+	serverDescription := shellSingleQuote(cliText(language, "flag_server"))
+	tokenDescription := shellSingleQuote(cliText(language, "flag_token"))
+	tokenFileDescription := shellSingleQuote(cliText(language, "flag_token_file"))
+	configDescription := shellSingleQuote(cliText(language, "flag_config"))
+	outputDescription := shellSingleQuote(cliText(language, "flag_output"))
+	formatDescription := shellSingleQuote(cliText(language, "flag_format"))
+	colorDescription := shellSingleQuote(cliText(language, "flag_color"))
+	langDescription := shellSingleQuote(cliText(language, "flag_lang"))
+	shellDescription := shellSingleQuote(cliText(language, "flag_shell"))
+	debugDescription := shellSingleQuote(cliText(language, "flag_debug"))
+	helpDescription := shellSingleQuote(cliText(language, "flag_help"))
+	versionDescription := shellSingleQuote(cliText(language, "flag_version"))
 	write := func(format string, args ...interface{}) error {
 		_, err := fmt.Fprintf(out, format, args...)
 		return err
 	}
 	switch shell {
 	case "bash":
-		return write("_%s_complete() {\n  local cur prev\n  cur=\"${COMP_WORDS[COMP_CWORD]}\"\n  prev=\"${COMP_WORDS[COMP_CWORD-1]}\"\n  case \"$prev\" in --server|--config|--output|--format|--color|--lang|--shell) return ;; esac\n  COMPREPLY=( $(compgen -W '%s %s' -- \"$cur\") )\n}\ncomplete -F _%s_complete %s\n", completionFunctionName(name), commands, flags, completionFunctionName(name), name)
+		return write("_%s_complete() {\n  local cur prev\n  cur=\"${COMP_WORDS[COMP_CWORD]}\"\n  prev=\"${COMP_WORDS[COMP_CWORD-1]}\"\n  case \"$prev\" in --server|--token|--token-file|--config|--output|--format|--color|--lang|--shell) return ;; esac\n  COMPREPLY=( $(compgen -W '%s %s' -- \"$cur\") )\n}\ncomplete -F _%s_complete %s\n", completionFunctionName(name), commands, flags, completionFunctionName(name), name)
 	case "zsh":
-		return write("#compdef %s\n_arguments '1:command:(%s)' '--server[Server base URL]:URL:' '--config[Configuration profile or file]:file:_files' '--output[Output format]:(table json yaml plain csv)' '--format[Output format]:(table json yaml plain csv)' '--color[Color output]:(auto yes no)' '--lang[Language code]:' '--shell[Shell integration]:(completions init)' '--debug[Enable debug output]' '--help[Show help]' '--version[Show version]'\n", name, commands)
+		return write("#compdef %s\n_arguments '1:command:(%s)' '--server[%s]:URL:' '--token[%s]:TOKEN:' '--token-file[%s]:file:_files' '--config[%s]:file:_files' '--output[%s]:(table json yaml plain csv)' '--format[%s]:(table json yaml plain csv)' '--color[%s]:(auto yes no)' '--lang[%s]:' '--shell[%s]:(completions init)' '--debug[%s]' '--help[%s]' '--version[%s]'\n", name, commands, serverDescription, tokenDescription, tokenFileDescription, configDescription, outputDescription, formatDescription, colorDescription, langDescription, shellDescription, debugDescription, helpDescription, versionDescription)
 	case "fish":
 		for _, item := range strings.Fields(commands) {
 			if err := write("complete -c %s -f -n '__fish_use_subcommand' -a %s\n", name, item); err != nil {
 				return err
 			}
 		}
-		return write("complete -c %s -l server -r -d 'Server base URL'\ncomplete -c %s -l config -r -F -d 'Configuration profile or file'\ncomplete -c %s -l output -r -a 'table json yaml plain csv'\ncomplete -c %s -l format -r -a 'table json yaml plain csv'\ncomplete -c %s -l color -r -a 'auto yes no'\ncomplete -c %s -l lang -r\ncomplete -c %s -l shell -r -a 'completions init'\ncomplete -c %s -l debug\ncomplete -c %s -l help\ncomplete -c %s -l version\n", name, name, name, name, name, name, name, name, name, name)
+		return write("complete -c %s -l server -r -d '%s'\ncomplete -c %s -l token -r -d '%s'\ncomplete -c %s -l token-file -r -F -d '%s'\ncomplete -c %s -l config -r -F -d '%s'\ncomplete -c %s -l output -r -d '%s' -a 'table json yaml plain csv'\ncomplete -c %s -l format -r -d '%s' -a 'table json yaml plain csv'\ncomplete -c %s -l color -r -d '%s' -a 'auto yes no'\ncomplete -c %s -l lang -r -d '%s'\ncomplete -c %s -l shell -r -d '%s' -a 'completions init'\ncomplete -c %s -l debug -d '%s'\ncomplete -c %s -l help -d '%s'\ncomplete -c %s -l version -d '%s'\n", name, serverDescription, name, tokenDescription, name, tokenFileDescription, name, configDescription, name, outputDescription, name, formatDescription, name, colorDescription, name, langDescription, name, shellDescription, name, debugDescription, name, helpDescription, name, versionDescription)
 	case "sh", "dash", "ksh":
 		return write("_%s_candidates() { printf '%%s\\n' '%s %s'; }\n", completionFunctionName(name), commands, flags)
 	case "powershell", "pwsh":
 		return write("Register-ArgumentCompleter -Native -CommandName '%s' -ScriptBlock { param($wordToComplete, $commandAst, $cursorPosition) '%s %s'.Split(' ') | Where-Object { $_.StartsWith($wordToComplete) } | ForEach-Object { [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_) } }\n", name, commands, flags)
 	default:
-		return fmt.Errorf("unsupported shell %q", shell)
+		return cliError(language, "unsupported_shell", map[string]string{"shell": shell})
 	}
+}
+
+func shellSingleQuote(value string) string {
+	return strings.ReplaceAll(value, "'", "'\\''")
 }
 
 func completionFunctionName(binary string) string {

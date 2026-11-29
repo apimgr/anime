@@ -21,7 +21,7 @@ services:
       DATA_DIR: /data/anime
       LOG_DIR: /data/log/anime
       TZ: ${TZ:-America/New_York}
-      ENABLE_TOR: "true"
+      CACHE_URL: valkey://anime-cache:6379
     volumes:
       - ./volumes/config:/config:z
       - ./volumes/data:/data:z
@@ -33,6 +33,26 @@ services:
       timeout: 15s
       retries: 3
       start_period: 10m
+    networks:
+      - anime
+    depends_on:
+      anime-cache:
+        condition: service_healthy
+
+  anime-cache:
+    image: valkey/valkey:alpine
+    pull_policy: always
+    container_name: anime-cache
+    restart: always
+    logging: *default-logging
+    volumes:
+      - ./volumes/data/db/valkey:/data:z
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli ping || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     networks:
       - anime
 

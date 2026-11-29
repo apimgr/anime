@@ -143,6 +143,8 @@ Session.vim
 .env
 .env.local
 .env.*.local
+**/secrets.yml
+**/secrets.yaml
 
 # Private keys and certificates
 *.pem
@@ -216,6 +218,9 @@ htmlcov/
 !inc/main.bash
 
 ### Project-specific patterns ###
+# MkDocs output is generated and is never a documentation source file
+site/
+
 # Ignore local Compose overrides and runtime volume data
 docker-compose.override.yml
 volumes/

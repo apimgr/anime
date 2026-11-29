@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/apimgr/anime/src/common/i18n"
 	"github.com/apimgr/anime/src/config"
 	"github.com/apimgr/anime/src/database"
 )
@@ -177,17 +178,23 @@ func sendSecurityStatusNotice(ctx context.Context, db *database.Database, cfg *c
 	if err != nil || json.Unmarshal(clear, &contact) != nil || contact["email"] == "" {
 		return
 	}
-	body := fmt.Sprintf("The status of your security report %s changed to %s.\n", id, status)
+	language := contact["language"]
+	if _, ok := i18n.CanonicalLanguage(language); !ok {
+		language = cfg.Server.I18n.DefaultLanguage
+	}
+	localizedStatus := i18n.Translate(language, "info.security.status."+status)
+	body := i18n.TranslateFormat(language, "email.security.status_update", map[string]string{"id": id, "status": localizedStatus})
 	if comment != "" {
 		body += "\n" + comment + "\n"
 	}
 	if secret, secretErr := database.AppSecret(ctx, db.SQL, "installation_secret"); secretErr == nil {
 		server.installationSecret = secret
 		if signature, signErr := server.signSecurityNotice([]byte(body)); signErr == nil {
-			body += "\nOpenPGP signature:\n" + string(signature)
+			body += "\n" + i18n.Translate(language, "email.security.signature_label") + ":\n" + string(signature)
 		}
 	}
-	_ = server.sendSMTPMessage(strings.TrimSpace(cfg.Server.Notifications.Email.SMTP.Host), cfg.Server.Notifications.Email.SMTP.Port, cfg.Server.Notifications.Email, contact["email"], "localhost", "", "", "Security report status updated", body)
+	subject := i18n.Translate(language, "email.security.status_update_subject")
+	_ = server.sendSMTPMessage(strings.TrimSpace(cfg.Server.Notifications.Email.SMTP.Host), cfg.Server.Notifications.Email.SMTP.Port, cfg.Server.Notifications.Email, contact["email"], "localhost", "", "", subject, body)
 }
 
 func validSecurityReportStatus(value string) bool {

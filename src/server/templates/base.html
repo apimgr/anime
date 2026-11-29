@@ -1,8 +1,12 @@
 <!DOCTYPE html>
-<html lang="{{.Lang}}" dir="{{.Dir}}" data-theme="{{.Theme}}" data-recovery-title="{{t .Lang "a11y.recovery_title"}}" data-recovery-description="{{t .Lang "a11y.recovery_description"}}" data-recovery-reload="{{t .Lang "a11y.recovery_reload"}}" data-close-notification="{{t .Lang "a11y.close_notification"}}" data-close-dialog="{{t .Lang "a11y.close_dialog"}}">
+<html lang="{{.Lang}}" dir="{{.Dir}}" class="theme-{{.Theme}}" data-theme="{{.Theme}}" data-build-stamp="{{.BuildStamp}}" data-offline-cache-key="{{.OfflineCacheKey}}" data-recovery-title="{{t .Lang "a11y.recovery_title"}}" data-recovery-description="{{t .Lang "a11y.recovery_description"}}" data-recovery-reload="{{t .Lang "a11y.recovery_reload"}}" data-offline-title="{{t .Lang "a11y.offline_title"}}" data-offline-heading="{{t .Lang "a11y.offline_heading"}}" data-offline-message="{{t .Lang "a11y.offline_message"}}" data-api-error="{{t .Lang "frontend.api_error"}}" data-copy-complete="{{t .Lang "common.copied"}}" data-copy-failed="{{t .Lang "frontend.copy_failed"}}" data-query-failed="{{t .Lang "frontend.query_failed"}}" data-new-quote="{{t .Lang "frontend.new_quote"}}" data-quote-copied="{{t .Lang "frontend.quote_copied"}}" data-update-available="{{t .Lang "pwa.update_available"}}" data-update-now="{{t .Lang "pwa.update_now"}}" data-update-later="{{t .Lang "pwa.later"}}" data-update-dirty="{{t .Lang "pwa.update_dirty"}}" data-install-app="{{t .Lang "pwa.install_app"}}" data-install-ios-help="{{t .Lang "pwa.install_ios_help"}}" data-close-notification="{{t .Lang "a11y.close_notification"}}" data-close-dialog="{{t .Lang "a11y.close_dialog"}}">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#000000">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="{{.BrandingTitle}}">
     <meta name="description" content="{{.Description}}">
     <meta name="robots" content="{{.Robots}}">
     <meta name="keywords" content="{{join .Keywords ", "}}">
@@ -29,28 +33,31 @@
     {{end}}
     <script type="application/ld+json">{{jsonLD .StructuredData}}</script>
     <link rel="stylesheet" href="{{asset "/static/css/main.css"}}">
-    <link rel="icon" href="{{if .Favicon}}{{.Favicon}}{{else}}{{asset "/static/images/favicon.png"}}{{end}}">
-    <link rel="manifest" href="/manifest.json">
+    <link rel="icon" type="image/png" sizes="16x16" href="{{if .Favicon}}{{.Favicon}}{{else}}{{asset "/static/icons/favicon-16.png"}}{{end}}">
+    <link rel="icon" type="image/png" sizes="32x32" href="{{asset "/static/icons/favicon-32.png"}}">
+    <link rel="icon" type="image/png" sizes="48x48" href="{{asset "/static/icons/favicon-48.png"}}">
+    <link rel="apple-touch-icon" sizes="180x180" href="{{asset "/static/icons/icon-180.png"}}">
+    <link rel="manifest" href="{{asset "/manifest.json"}}">
 </head>
 <body>
     <a class="skip-link" href="#main-content">{{t .Lang "a11y.skip_to_content"}}</a>
     <a class="skip-link" href="#main-nav">{{t .Lang "a11y.skip_to_navigation"}}</a>
-    <input class="nav-checkbox" id="nav-toggle" type="checkbox" hidden>
+    <input class="nav-checkbox" id="nav-toggle" type="checkbox">
     <!-- Main Header -->
-    <header id="main-header" class="header-container">
-            <a class="logo" href="/">{{if .BrandingLogo}}<img src="{{.BrandingLogo}}" alt="{{.BrandingTitle}}">{{else}}{{.BrandingTitle}}{{end}}</a>
+    <header id="main-header" class="site-header">
+            <a class="site-brand" href="/">{{if .BrandingLogo}}<img src="{{.BrandingLogo}}" alt="{{.BrandingTitle}}">{{else}}{{.BrandingTitle}}{{end}}</a>
             <nav id="main-nav" class="nav-links" aria-label="{{t .Lang "nav.main_navigation"}}">
                 <a href="/" {{if eq .Page "home"}}class="active" aria-current="page"{{end}}>{{t .Lang "nav.home"}}</a>
                 <a href="/quotes" {{if eq .Page "quotes"}}class="active" aria-current="page"{{end}}>{{t .Lang "nav.all_quotes"}}</a>
             </nav>
-            <label class="mobile-menu-toggle" for="nav-toggle" aria-label="{{t .Lang "nav.toggle_navigation"}}" aria-controls="nav-panel" aria-expanded="false">☰</label>
-            <div class="header-actions">
-                <a href="/server/preferences" aria-label="{{t .Lang "nav.preferences"}}">{{t .Lang "nav.preferences"}}</a>
+            <label class="nav-toggle" for="nav-toggle" aria-label="{{t .Lang "nav.toggle_navigation"}}" aria-controls="nav-panel">☰</label>
+            <div class="site-header-actions">
+                <a class="site-header-link" href="/server/preferences" aria-label="{{t .Lang "nav.preferences"}}" title="{{t .Lang "nav.preferences"}}"><span aria-hidden="true">⚙</span></a>
                 <form method="post" action="/server/preferences" class="theme-toggle-form">
                     <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
                     <input type="hidden" name="theme" value="{{.NextTheme}}">
                     <input type="hidden" name="redirect" value="{{.CurrentPath}}">
-                    <button class="theme-toggle" type="submit" aria-label="{{tf .Lang "theme.switch" "mode" (t .Lang (printf "theme.%s" .Theme))}}" title="{{t .Lang "theme.switch_title"}}">
+                    <button class="theme-button" type="submit" aria-label="{{tf .Lang "theme.switch" "mode" (t .Lang (printf "theme.%s" .Theme))}}" title="{{t .Lang "theme.switch_title"}}">
                         <span class="theme-icon" aria-hidden="true">{{if eq .Theme "dark"}}☾{{else if eq .Theme "light"}}☀{{else}}◐{{end}}</span>
                     </button>
                 </form>
@@ -85,11 +92,12 @@
     </nav>
     <label class="nav-overlay" for="nav-toggle" aria-label="{{t .Lang "nav.toggle_navigation"}}"></label>
 
-    {{if .OperatorFooter}}<div class="branding-footer-content">{{.OperatorFooter}}</div>{{else if not .FooterContentConfigured}}<div class="branding-footer-content"><p><a href="https://github.com/apimgr/anime">Made with</a> ❤️ · {{.Version}}</p></div>{{end}}
+    {{if .OperatorFooter}}<div class="branding-footer-content">{{.OperatorFooter}}</div>{{else if not .FooterContentConfigured}}<div class="branding-footer-content"><p><a href="https://github.com/apimgr/anime">{{t .Lang "common.made_with"}}</a> ❤️ · {{.Version}}</p></div>{{end}}
 
     <!-- Main Footer -->
     <footer id="main-footer">
         <div class="footer-container">
+            <button id="install-app" class="btn btn-secondary" type="button" hidden>{{t .Lang "pwa.install_app"}}</button>
             <nav aria-label="{{t .Lang "footer.navigation"}}">
                 <a href="/server/about">{{t .Lang "footer.about"}}</a>
                 <a href="/server/help">{{t .Lang "footer.help"}}</a>

@@ -234,7 +234,7 @@ func (s *Server) handleLLMSTxt(w http.ResponseWriter, r *http.Request) {
 		paths, _ := openAPIDocument()["paths"].(map[string]interface{})
 		routes := make([]string, 0, len(paths))
 		for path := range paths {
-			if strings.HasPrefix(path, "/api/v1/") {
+			if strings.HasPrefix(path, "/api/v1/") && !strings.Contains(path, "/server/metrics") {
 				routes = append(routes, path)
 			}
 		}

@@ -5,20 +5,21 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/apimgr/anime/src/anime"
+	"github.com/apimgr/anime/src/common/i18n"
 	"github.com/apimgr/anime/src/config"
 	"github.com/apimgr/anime/src/database"
 	"github.com/apimgr/anime/src/mode"
-	"github.com/apimgr/anime/src/updater"
 )
 
 const testQuotes = `[
@@ -49,29 +50,23 @@ func newTestServer(t *testing.T) *Server {
 func TestCLIAutodiscoverAndBinaryRoute(t *testing.T) {
 	binary := []byte("cli binary")
 	digest := sha256.Sum256(binary)
-	checksum := hex.EncodeToString(digest[:]) + "  anime-cli-linux-amd64\n"
-	var releaseServer *httptest.Server
-	releaseServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/repos/apimgr/anime/releases/latest":
-			_, _ = fmt.Fprintf(w, `{"tag_name":"v1.2.3","assets":[{"name":"anime-cli-linux-amd64","browser_download_url":%q},{"name":"sha256.txt","browser_download_url":%q}]}`, releaseServer.URL+"/binary", releaseServer.URL+"/checksums")
-		case "/checksums":
-			_, _ = fmt.Fprint(w, checksum)
-		case "/binary":
-			_, _ = w.Write(binary)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer releaseServer.Close()
-
 	s := newTestServer(t)
-	s.cfg.Server.Update.CLIMinVersion = "1.0.0"
-	s.updateClient = &updater.Client{
-		APIBase:   releaseServer.URL + "/repos/apimgr/anime",
-		HTTP:      releaseServer.Client(),
-		AllowHTTP: true,
+	s.cfg.DataDir = t.TempDir()
+	cliDir := filepath.Join(s.cfg.DataDir, "cli")
+	if err := os.MkdirAll(cliDir, 0700); err != nil {
+		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(cliDir, "anime-cli-linux-amd64"), binary, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cliDir, "version.txt"), []byte("1.2.3\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	checksums := hex.EncodeToString(digest[:]) + "  anime-cli-linux-amd64\n"
+	if err := os.WriteFile(filepath.Join(cliDir, "sha256.txt"), []byte(checksums), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.cfg.Server.Update.CLIMinVersion = "1.0.0"
 
 	req := httptest.NewRequest(http.MethodGet, "/api/autodiscover", nil)
 	rec := httptest.NewRecorder()
@@ -79,18 +74,62 @@ func TestCLIAutodiscoverAndBinaryRoute(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("autodiscover status=%d body=%q", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), `"cli_min_version":"1.0.0"`) || !strings.Contains(rec.Body.String(), `"linux-amd64":{"version":"1.2.3","sha256":"`+hex.EncodeToString(digest[:])+`"}`) {
+	var autodiscover struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			API struct {
+				CurrentVersion string `json:"current_version"`
+			} `json:"api"`
+			CLIMinVersion string                `json:"cli_min_version"`
+			CLIVersions   map[string]cliVersion `json:"cli_versions"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &autodiscover); err != nil {
+		t.Fatalf("decode autodiscover response: %v", err)
+	}
+	if !autodiscover.OK || autodiscover.Data.API.CurrentVersion != "v1" || autodiscover.Data.CLIMinVersion != "1.0.0" {
+		t.Fatalf("autodiscover response has invalid envelope or API metadata: %s", rec.Body.String())
+	}
+	if version, ok := autodiscover.Data.CLIVersions["linux-amd64"]; !ok || version.Version != "1.2.3" || version.SHA256 != hex.EncodeToString(digest[:]) {
 		t.Fatalf("autodiscover response missing update metadata: %s", rec.Body.String())
 	}
 
-	req = httptest.NewRequest(http.MethodGet, "/cli/binaries/anime-cli-linux-amd64", nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/cli/binaries/anime-cli-linux-amd64", nil)
 	rec = httptest.NewRecorder()
 	s.router.ServeHTTP(rec, req)
-	if rec.Code != http.StatusFound || rec.Header().Get("Location") != releaseServer.URL+"/binary" {
-		t.Fatalf("binary redirect status=%d location=%q", rec.Code, rec.Header().Get("Location"))
+	if rec.Code != http.StatusOK || rec.Body.String() != string(binary) {
+		t.Fatalf("binary response status=%d body=%q", rec.Code, rec.Body.String())
+	}
+	if err := os.WriteFile(filepath.Join(cliDir, "sha256.txt"), []byte(strings.Repeat("0", sha256.Size*2)+"  anime-cli-linux-amd64\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	versions, err := s.getCLIVersions()
+	if err != nil {
+		t.Fatalf("read invalid checksum metadata: %v", err)
+	}
+	if _, ok := versions["linux-amd64"]; ok {
+		t.Fatal("autodiscover published a CLI binary with an invalid checksum")
+	}
+	if err := os.WriteFile(filepath.Join(cliDir, "sha256.txt"), []byte(checksums), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.cfg.CLI.BinaryDownload.RequireAuth = true
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/cli/binaries/anime-cli-linux-amd64", nil)
+	rec = httptest.NewRecorder()
+	s.router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated binary status=%d, want 401", rec.Code)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/cli/binaries/anime-cli-linux-amd64", nil)
+	req.Header.Set("Authorization", "Bearer "+s.cfg.Server.Token)
+	rec = httptest.NewRecorder()
+	s.router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Body.String() != string(binary) {
+		t.Fatalf("authenticated binary status=%d body=%q", rec.Code, rec.Body.String())
 	}
 
-	req = httptest.NewRequest(http.MethodGet, "/cli/binaries/not-an-anime-binary", nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/cli/binaries/not-an-anime-binary", nil)
+	req.Header.Set("Authorization", "Bearer "+s.cfg.Server.Token)
 	rec = httptest.NewRecorder()
 	s.router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
@@ -280,7 +319,7 @@ func TestServerPagesRenderSharedLayoutAndAccurateContent(t *testing.T) {
 		{"/server/security", "GitHub private vulnerability reporting"},
 		{"/server/security/policy", "allow 90 days"},
 		{"/server/security/thanks", "No researchers have been listed"},
-		{"/server/healthz", "Status: healthy"},
+		{"/server/healthz", "Health Check"},
 		{"/server/docs/swagger", "OpenAPI 3.1 specification"},
 		{"/server/docs/graphql", "GraphQL explorer"},
 		{"/quotes", "matching quotes"},
@@ -297,7 +336,7 @@ func TestServerPagesRenderSharedLayoutAndAccurateContent(t *testing.T) {
 		if !strings.Contains(body, test.want) || !strings.Contains(body, s.cfg.Server.Branding.Title+" · MIT License") || !strings.Contains(body, "name=\"description\"") {
 			t.Errorf("%s did not render current content and shared layout", test.path)
 		}
-		if !strings.Contains(body, `<html lang="en" dir="ltr" data-theme="dark"`) ||
+		if !strings.Contains(body, `<html lang="en" dir="ltr" class="theme-dark" data-theme="dark"`) ||
 			!strings.Contains(body, `class="skip-link" href="#main-content"`) ||
 			!strings.Contains(body, `class="skip-link" href="#main-nav"`) ||
 			!strings.Contains(body, `class="nav-links"`) ||
@@ -393,14 +432,14 @@ func TestPageThemeUsesValidCookieAndConfiguredFallback(t *testing.T) {
 	request.AddCookie(&http.Cookie{Name: "theme", Value: "auto"})
 	recorder := httptest.NewRecorder()
 	s.router.ServeHTTP(recorder, request)
-	if !strings.Contains(recorder.Body.String(), `<html lang="en" dir="ltr" data-theme="auto">`) {
-		t.Fatalf("valid theme cookie was not used in server-rendered page")
+	if !strings.Contains(recorder.Body.String(), `<html lang="en" dir="ltr" class="theme-auto" data-theme="auto"`) {
+		t.Fatalf("valid theme cookie was not used in server-rendered page: %s", recorder.Body.String())
 	}
 
 	request = httptest.NewRequest(http.MethodGet, "/server/about", nil)
 	recorder = httptest.NewRecorder()
 	s.router.ServeHTTP(recorder, request)
-	if !strings.Contains(recorder.Body.String(), `<html lang="en" dir="ltr" data-theme="light">`) {
+	if !strings.Contains(recorder.Body.String(), `<html lang="en" dir="ltr" class="theme-light" data-theme="light"`) {
 		t.Fatalf("configured theme was not used when no preference cookie was sent")
 	}
 
@@ -408,7 +447,7 @@ func TestPageThemeUsesValidCookieAndConfiguredFallback(t *testing.T) {
 	request.AddCookie(&http.Cookie{Name: "theme", Value: "invalid"})
 	recorder = httptest.NewRecorder()
 	s.router.ServeHTTP(recorder, request)
-	if !strings.Contains(recorder.Body.String(), `<html lang="en" dir="ltr" data-theme="light">`) {
+	if !strings.Contains(recorder.Body.String(), `<html lang="en" dir="ltr" class="theme-light" data-theme="light"`) {
 		t.Fatalf("invalid theme cookie was not ignored")
 	}
 }
@@ -696,6 +735,23 @@ func TestDebugRoutesRequireDebugMode(t *testing.T) {
 	if response.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated debug pprof status=%d, want %d", response.Code, http.StatusUnauthorized)
 	}
+	ownerToken, _, _, err := debug.createOwnerPrimary(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerRequest := httptest.NewRequest(http.MethodGet, "/api/v1/debug/memory", nil)
+	ownerRequest.Header.Set("Authorization", "Bearer "+ownerToken)
+	ownerResponse := httptest.NewRecorder()
+	debug.router.ServeHTTP(ownerResponse, ownerRequest)
+	if ownerResponse.Code != http.StatusForbidden {
+		t.Fatalf("owner token debug status=%d, want %d", ownerResponse.Code, http.StatusForbidden)
+	}
+	queryRequest := httptest.NewRequest(http.MethodGet, "/api/v1/debug/memory?token="+url.QueryEscape(debug.cfg.Server.Token), nil)
+	queryResponse := httptest.NewRecorder()
+	debug.router.ServeHTTP(queryResponse, queryRequest)
+	if queryResponse.Code != http.StatusUnauthorized {
+		t.Fatalf("query-string operator token status=%d, want %d", queryResponse.Code, http.StatusUnauthorized)
+	}
 	request.Header.Set("Authorization", "Bearer "+debug.cfg.Server.Token)
 	response = httptest.NewRecorder()
 	debug.router.ServeHTTP(response, request)
@@ -703,7 +759,7 @@ func TestDebugRoutesRequireDebugMode(t *testing.T) {
 		t.Fatalf("debug pprof status=%d, want %d: %s", response.Code, http.StatusOK, response.Body.String())
 	}
 	for _, path := range []string{
-		"/debug/vars", "/debug/config", "/debug/routes", "/debug/cache",
+		"/debug/vars", "/debug/config", "/debug/routes", "/debug/cache", "/debug/error500",
 		"/debug/db", "/debug/scheduler", "/debug/memory", "/debug/goroutines",
 		"/api/debug/memory", "/api/v1/debug/memory",
 	} {
@@ -711,8 +767,15 @@ func TestDebugRoutesRequireDebugMode(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer "+debug.cfg.Server.Token)
 		rec := httptest.NewRecorder()
 		debug.router.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Errorf("debug route %s status=%d, want %d: %s", path, rec.Code, http.StatusOK, rec.Body.String())
+		wantStatus := http.StatusOK
+		if path == "/debug/error500" {
+			wantStatus = http.StatusInternalServerError
+		}
+		if rec.Code != wantStatus {
+			t.Errorf("debug route %s status=%d, want %d: %s", path, rec.Code, wantStatus, rec.Body.String())
+		}
+		if path == "/debug/error500" && (!strings.Contains(rec.Header().Get("Content-Type"), "text/html") || !strings.Contains(rec.Body.String(), "500 Internal Server Error")) {
+			t.Errorf("debug error route did not render the themed error page: %s", rec.Body.String())
 		}
 		if path == "/debug/config" && strings.Contains(rec.Body.String(), debug.cfg.Server.Token) {
 			t.Error("debug config response leaked the operator token")
@@ -729,8 +792,64 @@ func TestHandleHealthz(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200, got %d", rec.Code)
 	}
-	if !strings.Contains(rec.Body.String(), "Status: healthy") {
+	if !strings.Contains(rec.Body.String(), "Health Check") {
 		t.Errorf("expected health page, got %q", rec.Body.String())
+	}
+}
+
+func TestOptionalRootHealthzAliasUsesCanonicalHandler(t *testing.T) {
+	svc, err := anime.NewService([]byte(testQuotes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.DefaultConfig()
+	cfg.Server.Token = "adm_0123456789abcdefghijklmnopqrstuv"
+	cfg.Server.Security.EncryptionKey = base64.StdEncoding.EncodeToString(make([]byte, 32))
+	cfg.Server.Healthz.Root.Enabled = true
+	db, err := database.Open(config.DatabaseConfig{Driver: "sqlite", URL: ":memory:", Pool: config.DatabasePool{MaxOpen: 1, MaxIdle: 1}}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.SQL.Close() })
+	s, err := NewServer(svc, cfg, "8080", "0.0.0.0", db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/server/healthz", "/healthz"} {
+		recorder := httptest.NewRecorder()
+		s.router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+		if recorder.Code != http.StatusOK || !strings.Contains(recorder.Header().Get("Content-Type"), "text/html") || !strings.Contains(recorder.Body.String(), "Health Check") {
+			t.Errorf("%s returned status=%d type=%q body=%q", path, recorder.Code, recorder.Header().Get("Content-Type"), recorder.Body.String())
+		}
+		if path == "/healthz" && recorder.Header().Get("Location") != "" {
+			t.Errorf("root health alias redirected to %q", recorder.Header().Get("Location"))
+		}
+	}
+}
+
+func TestRateLimitFallsBackWhenExternalCacheIsUnavailable(t *testing.T) {
+	settings := config.CacheConfig{Type: "redis", Host: "127.0.0.1", Port: 1, PoolSize: 1, Timeout: "25ms", Prefix: "test:"}
+	client, err := newCacheClient(settings, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+	s := &Server{
+		cfg:             &config.Config{Server: config.ServerSettings{Cache: settings}},
+		cacheClient:     client,
+		rateLimitMemory: make(map[string][]int64),
+	}
+	limit := config.RateLimitWindow{Requests: 1, Window: 60}
+	first, err := s.consumeRateLimit(t.Context(), "ip:203.0.113.1:read", limit)
+	if err != nil || !first.Allowed {
+		t.Fatalf("first fallback request = %+v, err=%v", first, err)
+	}
+	second, err := s.consumeRateLimit(t.Context(), "ip:203.0.113.1:read", limit)
+	if err != nil || second.Allowed {
+		t.Fatalf("second fallback request = %+v, err=%v", second, err)
+	}
+	if !s.cacheDegraded.Load() {
+		t.Fatal("cache outage was not reflected in health state")
 	}
 }
 
@@ -947,15 +1066,71 @@ func TestHandleManifest(t *testing.T) {
 	req := httptest.NewRequest("GET", "/manifest.json", nil)
 	rec := httptest.NewRecorder()
 	s.handleManifest(rec, req)
-	if !strings.Contains(rec.Body.String(), `"background_color": "#1a1a1a"`) {
-		t.Errorf("expected dark background color for dark theme, got %q", rec.Body.String())
+	var manifest struct {
+		StartURL        string   `json:"start_url"`
+		Scope           string   `json:"scope"`
+		Display         string   `json:"display"`
+		Orientation     string   `json:"orientation"`
+		BackgroundColor string   `json:"background_color"`
+		ThemeColor      string   `json:"theme_color"`
+		Categories      []string `json:"categories"`
+		Icons           []struct {
+			Src     string `json:"src"`
+			Sizes   string `json:"sizes"`
+			Purpose string `json:"purpose"`
+		} `json:"icons"`
+		Shortcuts []struct {
+			Name string `json:"name"`
+			URL  string `json:"url"`
+		} `json:"shortcuts"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &manifest); err != nil {
+		t.Fatalf("decode manifest: %v", err)
+	}
+	if manifest.StartURL != "/?source=pwa" || manifest.Scope != "/" || manifest.Display != "standalone" || manifest.Orientation != "any" || manifest.BackgroundColor != "#ffffff" || manifest.ThemeColor != "#000000" || len(manifest.Categories) != 1 || manifest.Categories[0] != "utilities" {
+		t.Errorf("manifest is missing required PWA fields: %+v", manifest)
+	}
+	wantIcons := map[string]bool{"72x72": false, "96x96": false, "128x128": false, "144x144": false, "152x152": false, "180x180": false, "192x192": false, "384x384": false, "512x512": false}
+	maskable := map[string]bool{"192x192": false, "512x512": false}
+	for _, icon := range manifest.Icons {
+		if icon.Purpose == "maskable" {
+			maskable[icon.Sizes] = true
+		} else {
+			wantIcons[icon.Sizes] = true
+		}
+		assetPath := strings.SplitN(icon.Src, "?", 2)[0]
+		assetResponse := httptest.NewRecorder()
+		s.handleStatic(assetResponse, httptest.NewRequest(http.MethodGet, assetPath, nil))
+		if assetResponse.Code != http.StatusOK || !strings.HasPrefix(assetResponse.Header().Get("Content-Type"), "image/png") {
+			t.Errorf("manifest icon %q is not served as PNG: status=%d type=%q", assetPath, assetResponse.Code, assetResponse.Header().Get("Content-Type"))
+		}
+	}
+	for size, found := range wantIcons {
+		if !found {
+			t.Errorf("manifest lacks regular icon size %s", size)
+		}
+	}
+	for size, found := range maskable {
+		if !found {
+			t.Errorf("manifest lacks maskable icon size %s", size)
+		}
+	}
+	if len(manifest.Shortcuts) != 1 || manifest.Shortcuts[0].Name != "Preferences" || manifest.Shortcuts[0].URL != "/server/preferences?source=shortcut" {
+		t.Errorf("manifest has invalid app shortcuts: %+v", manifest.Shortcuts)
 	}
 
-	s.cfg.WebUI.Theme = "light"
-	rec = httptest.NewRecorder()
-	s.handleManifest(rec, req)
-	if !strings.Contains(rec.Body.String(), `"background_color": "#ffffff"`) {
-		t.Errorf("expected light background color for light theme, got %q", rec.Body.String())
+	localizedRequest := httptest.NewRequest("GET", "/manifest.json?lang=es", nil)
+	localizedResponse := httptest.NewRecorder()
+	s.handleManifest(localizedResponse, localizedRequest)
+	var localizedManifest struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal(localizedResponse.Body.Bytes(), &localizedManifest); err != nil {
+		t.Fatalf("decode localized manifest: %v", err)
+	}
+	if localizedManifest.Name != s.cfg.Server.Branding.Title || localizedManifest.Description != i18n.Translate("es", "home.hero_description") {
+		t.Errorf("localized manifest name=%q description=%q", localizedManifest.Name, localizedManifest.Description)
 	}
 }
 
@@ -965,11 +1140,16 @@ func TestHandleServiceWorker(t *testing.T) {
 	rec := httptest.NewRecorder()
 	s.handleServiceWorker(rec, req)
 
-	if rec.Header().Get("Content-Type") != "application/javascript" {
+	if !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/javascript") {
 		t.Errorf("expected javascript content type, got %q", rec.Header().Get("Content-Type"))
 	}
 	if !strings.Contains(rec.Body.String(), "CACHE_NAME") {
 		t.Error("expected service worker script body")
+	}
+	for _, expected := range []string{"PROFILE_CACHE", "__offline_key", "readProfile(event.clientId)", "offline-strings.json?lang="} {
+		if !strings.Contains(rec.Body.String(), expected) {
+			t.Errorf("service worker script missing preference isolation rule %q", expected)
+		}
 	}
 }
 
@@ -1015,6 +1195,28 @@ func TestServerStart(t *testing.T) {
 	}
 }
 
+func TestServerPortUsesTLS(t *testing.T) {
+	tests := []struct {
+		name       string
+		ports      []string
+		port       string
+		sslEnabled bool
+		want       bool
+	}{
+		{name: "TLS disabled", ports: []string{"80", "443"}, port: "443", want: false},
+		{name: "single port HTTPS", ports: []string{"8443"}, port: "8443", sslEnabled: true, want: true},
+		{name: "dual port HTTP", ports: []string{"8090", "8443"}, port: "8090", sslEnabled: true, want: false},
+		{name: "dual port custom HTTPS", ports: []string{"8090", "8443"}, port: "8443", sslEnabled: true, want: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := serverPortUsesTLS(test.ports, test.port, test.sslEnabled); got != test.want {
+				t.Fatalf("serverPortUsesTLS(%v, %q, %t) = %t, want %t", test.ports, test.port, test.sslEnabled, got, test.want)
+			}
+		})
+	}
+}
+
 func TestGraphQLSearchAndOpenAPISpec(t *testing.T) {
 	s := newTestServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/graphql?query=%7Bquotes%28q%3A%22believe%22%29%7Banime+quote%7D%7D", nil)
@@ -1050,7 +1252,13 @@ func TestLocaleRoutesAndLanguagePreference(t *testing.T) {
 		t.Fatalf("French language selection was not rendered: %s", response.Body.String())
 	}
 	cookie := response.Result().Cookies()
-	if len(cookie) == 0 || cookie[0].Name != "lang" || cookie[0].Value != "fr" {
+	languageCookieFound := false
+	for _, item := range cookie {
+		if item.Name == "lang" && item.Value == "fr" {
+			languageCookieFound = true
+		}
+	}
+	if !languageCookieFound {
 		t.Fatalf("explicit lang query did not persist preference: %v", cookie)
 	}
 
@@ -1061,8 +1269,10 @@ func TestLocaleRoutesAndLanguagePreference(t *testing.T) {
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `Automatique (Français)</option>`) || !strings.Contains(response.Body.String(), `<option value="automatic" selected>`) {
 		t.Fatalf("automatic language selection status=%d body=%s", response.Code, response.Body.String())
 	}
-	if len(response.Result().Cookies()) != 0 {
-		t.Fatalf("automatic language detection wrote a cookie: %v", response.Result().Cookies())
+	for _, item := range response.Result().Cookies() {
+		if item.Name == "lang" {
+			t.Fatalf("automatic language detection wrote a language cookie: %v", response.Result().Cookies())
+		}
 	}
 
 	s.cfg.Server.I18n.DefaultLanguage = "fr"
@@ -1135,6 +1345,69 @@ func TestPublicFeedsRemainFixedXMLAndCanBeEmpty(t *testing.T) {
 		s.router.ServeHTTP(response, request)
 		if response.Code != http.StatusOK || !strings.Contains(response.Header().Get("Content-Type"), test.contentType) || !strings.Contains(response.Body.String(), test.root) {
 			t.Errorf("%s status=%d type=%q body=%s", test.path, response.Code, response.Header().Get("Content-Type"), response.Body.String())
+		}
+	}
+}
+
+func TestOfflinePageCachePreferencesAreIsolated(t *testing.T) {
+	s := newTestServer(t)
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request.AddCookie(&http.Cookie{Name: "theme", Value: "dark"})
+	request.AddCookie(&http.Cookie{Name: "lang", Value: "en"})
+	request.AddCookie(&http.Cookie{Name: "cookie_consent", Value: "accepted"})
+	response := httptest.NewRecorder()
+	s.router.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || response.Header().Get("X-Offline-Cache") != "public" {
+		t.Fatalf("public page status=%d cache=%q", response.Code, response.Header().Get("X-Offline-Cache"))
+	}
+	cacheKey := response.Header().Get("X-Offline-Cache-Key")
+	if cacheKey == "" || !strings.Contains(response.Body.String(), `data-offline-cache-key="`+cacheKey+`"`) {
+		t.Fatalf("offline key missing or not rendered: header=%q", cacheKey)
+	}
+	variants := []struct {
+		name   string
+		cookie *http.Cookie
+		header string
+	}{
+		{name: "theme", cookie: &http.Cookie{Name: "theme", Value: "light"}},
+		{name: "language", cookie: &http.Cookie{Name: "lang", Value: "fr"}},
+		{name: "consent", cookie: &http.Cookie{Name: "cookie_consent", Value: "declined"}},
+		{name: "ccpa-consent", cookie: &http.Cookie{Name: "ccpa_opt_out", Value: "true"}},
+		{name: "accept-language", header: "fr"},
+	}
+	for _, variant := range variants {
+		t.Run(variant.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			for name, value := range map[string]string{"theme": "dark", "lang": "en", "cookie_consent": "accepted", "ccpa_opt_out": "false"} {
+				if variant.cookie == nil || variant.cookie.Name != name {
+					req.AddCookie(&http.Cookie{Name: name, Value: value})
+				}
+			}
+			if variant.cookie != nil {
+				req.AddCookie(variant.cookie)
+			}
+			if variant.header != "" {
+				req.Header.Set("Accept-Language", variant.header)
+			}
+			if got := offlineCachePreferenceKey(req, resolvedTheme(req, s.cfg.WebUI.Theme), s.resolvedLanguage(req)); got == cacheKey {
+				t.Fatalf("variant reused preference cache key %q", got)
+			}
+		})
+	}
+	private := httptest.NewRequest(http.MethodGet, "/", nil)
+	private.AddCookie(&http.Cookie{Name: "session", Value: "user-session"})
+	privateResponse := httptest.NewRecorder()
+	s.router.ServeHTTP(privateResponse, private)
+	if privateResponse.Header().Get("X-Offline-Cache") != "" || privateResponse.Header().Get("X-Offline-Cache-Key") != "" {
+		t.Fatalf("session page marked public: headers=%v", privateResponse.Header())
+	}
+	mainJS, err := staticFS.ReadFile("static/js/main.js")
+	if err != nil {
+		t.Fatalf("read embedded main.js: %v", err)
+	}
+	for _, expected := range []string{"SET_OFFLINE_PROFILE", "offline-strings.json?lang=", "encodeURIComponent(strings.dir)"} {
+		if !strings.Contains(string(mainJS), expected) {
+			t.Errorf("main.js missing offline language profile rule %q", expected)
 		}
 	}
 }

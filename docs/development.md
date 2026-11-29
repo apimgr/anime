@@ -38,7 +38,7 @@ Builds and tests run in the `casjaysdev/go:latest` container. Runtime, test, cov
 ./tests/test_content_negotiation.sh
 ```
 
-The basic tier checks server and CLI version/help output, starts the application, and checks CLI access; it also copies each binary under a renamed filename and verifies the renamed name appears in its help output. The content-negotiation script checks public HTML, API (including `/api/autodiscover`), and fixed discovery routes with their supported response formats.
+The basic tier checks server and CLI version/help output, starts the application, exercises the operator-route authentication cases, and runs the linked-token CLI status, random, and list commands plus a clear unknown-resource failure; it also checks overlay health, copies each binary under a renamed filename, and verifies the renamed name appears in its help output. The content-negotiation script checks public HTML, API (including `/api/autodiscover`), and fixed discovery routes with their supported response formats.
 
 The Incus service lifecycle checks are explicit manual runs, separate from the Docker basic tier:
 

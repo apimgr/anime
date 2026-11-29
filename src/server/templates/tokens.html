@@ -1,7 +1,7 @@
 {{define "tokens-content"}}
 <article class="container container-md token-page">
     <header class="page-header">
-        <nav class="breadcrumb" aria-label="Breadcrumb"><a href="/server/preferences">{{t .Lang "token_page.back"}}</a></nav>
+        <nav class="breadcrumb" aria-label="{{t .Lang "a11y.breadcrumb"}}"><a href="/server/preferences">{{t .Lang "token_page.back"}}</a></nav>
         <h1 class="page-title">{{t .Lang "token_page.title"}}</h1>
         <p class="page-lead">{{t .Lang "token_page.lead"}}</p>
     </header>
@@ -16,6 +16,8 @@
             <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
             <button class="button button-primary" type="submit">{{t .Lang "token_page.create_token"}}</button>
         </form>
+    </section>
+    <section class="section-card" aria-labelledby="restore-owner-token">
         <h2 id="restore-owner-token">{{t .Lang "token_page.restore_title"}}</h2>
         <form method="post" action="/server/preferences/token/restore">
             <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
@@ -33,7 +35,7 @@
                 <h2 id="primary-token-heading">{{t .Lang "token_page.primary_token"}}</h2>
                 <p><span class="status-badge status-good">{{t .Lang "token_page.active"}}</span></p>
                 <p class="copy-value" aria-label="{{t .Lang "token_page.primary_token"}}">{{if .PrimarySecret}}{{.SecretToken}}{{else}}{{.PrimaryToken}}{{end}}</p>
-                {{if .PrimarySecret}}<p>{{t .Lang "token_page.shown_page_load"}}</p>{{else}}<p>{{tf .Lang "token_page.full_access_private" "resources" "items"}}</p>{{end}}
+                {{if .PrimarySecret}}<p>{{t .Lang "token_page.shown_page_load"}}</p>{{else}}<p>{{t .Lang "token_page.full_access_private"}}</p>{{end}}
                 <div class="form-actions">
                     <form method="post" action="/server/preferences/token/reveal">
                         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
@@ -50,7 +52,20 @@
                         </form>
                     </div>
                 </div>
-                <span id="token-primary-value" class="visually-hidden">{{if .PrimarySecret}}{{.SecretToken}}{{end}}</span>
+                <span id="token-primary-value" class="sr-only">{{if .PrimarySecret}}{{.SecretToken}}{{end}}</span>
+            </section>
+            <section class="section-card" aria-labelledby="revoke-primary-heading">
+                <h2 id="revoke-primary-heading">{{t .Lang "token_page.revoke_primary"}}</h2>
+                <p>{{t .Lang "token_page.revoke_primary_help"}}</p>
+                <dl>
+                    <dt>{{t .Lang "token_page.owner_tokens_count"}}</dt><dd>{{.OwnerTokenCount}}</dd>
+                </dl>
+                <form method="post" action="/server/preferences/token/revoke">
+                    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+                    <label for="owner-revoke-confirm">{{t .Lang "token_page.confirm_last4"}}</label>
+                    <input id="owner-revoke-confirm" name="confirm" type="text" inputmode="text" autocomplete="off" minlength="4" maxlength="4" pattern="[A-Za-z0-9]{4}" required>
+                    <button class="button button-danger" type="submit">{{t .Lang "token_page.confirm_revoke_owner"}}</button>
+                </form>
             </section>
             <section class="section-card" aria-labelledby="create-linked-token">
                 <h2 id="create-linked-token">{{t .Lang "token_page.create_linked"}}</h2>
@@ -85,10 +100,10 @@
             </section>
             <section class="section-card" aria-labelledby="browser-token-heading">
                 <h2 id="browser-token-heading">{{t .Lang "token_page.this_browser"}}</h2>
-                <p>{{tf .Lang "token_page.browser_saved" "resources" "items"}}</p>
+                <p>{{t .Lang "token_page.browser_saved"}}</p>
                 <button class="button button-danger-ghost" type="button" popovertarget="forget-token-confirm">{{t .Lang "token_page.forget_saved"}}</button>
                 <div id="forget-token-confirm" class="confirm-popover" popover>
-                    <p>{{tf .Lang "token_page.forget_description" "resources" "items"}}</p>
+                    <p>{{t .Lang "token_page.forget_description"}}</p>
                     <form method="post" action="/server/preferences/token/forget">
                         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
                         <button class="button button-danger" type="submit">{{t .Lang "token_page.forget_token"}}</button>
@@ -103,11 +118,11 @@
             <div class="token-list">
                 {{range .Tokens}}
                 {{if ne .Name ""}}
-                <article class="token-card" id="token-{{.ID}}">
+                <article id="token-{{.ID}}">
                     <h3>{{.Name}}</h3>
                     <p><span class="status-badge status-{{.Status}}">{{t $.Lang (printf "token_page.status_%s" .Status)}}</span></p>
                     <p class="copy-value">{{if .RevealedToken}}{{.RevealedToken}}{{else}}{{.Masked}}{{end}}</p>
-                    {{if .RevealedToken}}<button class="button button-secondary" type="button" data-action="copy-text" data-copy-target="linked-token-value-{{.ID}}">{{t $.Lang "token_page.copy"}}</button><span id="linked-token-value-{{.ID}}" class="visually-hidden">{{.RevealedToken}}</span>{{end}}
+                    {{if .RevealedToken}}<p>{{t $.Lang "token_page.shown_page_load"}}</p><button class="button button-secondary" type="button" data-action="copy-text" data-copy-target="linked-token-value-{{.ID}}">{{t $.Lang "token_page.copy"}}</button><span id="linked-token-value-{{.ID}}" class="sr-only">{{.RevealedToken}}</span>{{end}}
                     <dl>
                         <dt>{{t $.Lang "token_page.created"}}</dt><dd>{{.CreatedDisplay}}</dd>
                         <dt>{{t $.Lang "token_page.last_used"}}</dt><dd>{{.LastUsedDisplay}}</dd>

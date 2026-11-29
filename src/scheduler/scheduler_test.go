@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -19,6 +20,35 @@ func TestAddTaskAndGetTasks(t *testing.T) {
 	}
 	if !tasks[0].Enabled {
 		t.Error("expected task to be enabled by default")
+	}
+}
+
+func TestNextRunCronAndTimezone(t *testing.T) {
+	location, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := time.Date(2026, 11, 22, 2, 59, 0, 0, location)
+	next := nextRun("0 3 * * 0", after, location, time.Hour)
+	want := time.Date(2026, 11, 22, 3, 0, 0, 0, location)
+	if !next.Equal(want) {
+		t.Fatalf("nextRun() = %s, want %s", next, want)
+	}
+	weekly := nextRun("0 3 * * 0", time.Date(2026, 11, 22, 3, 1, 0, 0, location), location, time.Hour)
+	wantWeekly := time.Date(2026, 11, 29, 3, 0, 0, 0, location)
+	if !weekly.Equal(wantWeekly) {
+		t.Fatalf("weekly nextRun() = %s, want %s", weekly, wantWeekly)
+	}
+}
+
+func TestNextRunAliasesAndEvery(t *testing.T) {
+	location := time.UTC
+	after := time.Date(2026, 1, 1, 12, 34, 30, 0, location)
+	if got, want := nextRun("@hourly", after, location, time.Hour), time.Date(2026, 1, 1, 13, 0, 0, 0, location); !got.Equal(want) {
+		t.Fatalf("hourly nextRun() = %s, want %s", got, want)
+	}
+	if got, want := nextRun("@every 15m", after, location, time.Hour), after.Add(15*time.Minute); !got.Equal(want) {
+		t.Fatalf("every nextRun() = %s, want %s", got, want)
 	}
 }
 
@@ -86,6 +116,18 @@ func TestRunNowError(t *testing.T) {
 
 	if err := s.RunNow("task1"); !errors.Is(err, wantErr) {
 		t.Errorf("expected error %v, got %v", wantErr, err)
+	}
+}
+
+func TestRunNowRecoversFromTaskPanic(t *testing.T) {
+	s := New()
+	s.AddTask("panic-task", time.Hour, func() error { panic("task failure") })
+	if err := s.RunNow("panic-task"); err == nil || !strings.Contains(err.Error(), "task failure") {
+		t.Fatalf("expected recovered panic error, got %v", err)
+	}
+	task := s.GetTasks()[0]
+	if task.LastStatus != "failed" || task.FailCount != 1 || task.LastError == "" || task.Running {
+		t.Fatalf("panic state not recorded: %+v", task)
 	}
 }
 

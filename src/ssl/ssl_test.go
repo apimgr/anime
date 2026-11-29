@@ -28,6 +28,7 @@ func generateTestCertPEM(t *testing.T) (certPEM, keyPEM []byte) {
 	template := x509.Certificate{
 		SerialNumber: big.NewInt(1),
 		Subject:      pkix.Name{CommonName: "example.com"},
+		DNSNames:     []string{"example.com"},
 		NotBefore:    time.Now(),
 		NotAfter:     time.Now().Add(time.Hour),
 		KeyUsage:     x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
@@ -81,10 +82,14 @@ func TestGetTLSConfigManualCerts(t *testing.T) {
 	domain := "example.com"
 	certPEM, keyPEM := generateTestCertPEM(t)
 
-	if err := os.WriteFile(filepath.Join(dir, domain+".crt"), certPEM, 0644); err != nil {
+	localDir := filepath.Join(dir, "local", domain)
+	if err := os.MkdirAll(localDir, 0700); err != nil {
+		t.Fatalf("failed to create local cert directory: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(localDir, "cert.pem"), certPEM, 0644); err != nil {
 		t.Fatalf("failed to write cert: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, domain+".key"), keyPEM, 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(localDir, "key.pem"), keyPEM, 0644); err != nil {
 		t.Fatalf("failed to write key: %v", err)
 	}
 
@@ -102,10 +107,14 @@ func TestGetTLSConfigManualCertsCorrupt(t *testing.T) {
 	dir := t.TempDir()
 	domain := "broken.example.com"
 
-	if err := os.WriteFile(filepath.Join(dir, domain+".crt"), []byte("not a cert"), 0644); err != nil {
+	localDir := filepath.Join(dir, "local", domain)
+	if err := os.MkdirAll(localDir, 0700); err != nil {
+		t.Fatalf("failed to create local cert directory: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(localDir, "cert.pem"), []byte("not a cert"), 0644); err != nil {
 		t.Fatalf("failed to write cert: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, domain+".key"), []byte("not a key"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(localDir, "key.pem"), []byte("not a key"), 0644); err != nil {
 		t.Fatalf("failed to write key: %v", err)
 	}
 
@@ -158,11 +167,10 @@ func TestGetTLSConfigLetsEncrypt(t *testing.T) {
 		t.Fatalf("expected no error configuring Let's Encrypt, got %v", err)
 	}
 	if cfg == nil || cfg.GetCertificate == nil {
-		t.Fatal("expected autocert TLS config with GetCertificate callback")
+		t.Fatal("expected application TLS config with GetCertificate callback")
 	}
-
-	if _, err := os.Stat(filepath.Join(dir, "autocert")); err != nil {
-		t.Errorf("expected autocert cache dir to be created: %v", err)
+	if _, err := os.Stat(filepath.Join(dir, "autocert")); !os.IsNotExist(err) {
+		t.Errorf("challenge setup must not create an independent autocert listener cache")
 	}
 }
 
@@ -179,8 +187,9 @@ func TestGetTLSConfigLetsEncryptCacheDirError(t *testing.T) {
 		LetsEncrypt: LetsEncryptConfig{Enabled: true, Email: "admin@example.com"},
 	})
 
-	if _, err := m.GetTLSConfig([]string{"example.com"}); err == nil {
-		t.Fatal("expected error when autocert cache dir cannot be created")
+	cfg, err := m.GetTLSConfig([]string{"example.com"})
+	if err != nil || cfg == nil || cfg.GetCertificate == nil {
+		t.Fatalf("expected listener-owned challenge config, got cfg=%v err=%v", cfg, err)
 	}
 }
 

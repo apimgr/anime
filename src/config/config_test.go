@@ -80,6 +80,33 @@ func TestDefaultContactAntispamPolicy(t *testing.T) {
 	}
 }
 
+func TestAuditLogDefaultsAndPolicySerialization(t *testing.T) {
+	audit := DefaultConfig().Server.Logs.Audit
+	for _, category := range []string{"configuration", "security", "backup", "server"} {
+		if !audit.Events[category] {
+			t.Errorf("audit event category %q is not enabled by default", category)
+		}
+	}
+	if !audit.Enabled || audit.Format != "json" || audit.Rotate != "daily" || audit.Keep != "none" || !audit.IncludeUserAgent || !audit.MaskEmails || audit.TokenUsage {
+		t.Fatalf("unexpected audit defaults: %+v", audit)
+	}
+
+	cfg := DefaultConfig()
+	cfg.Server.Logs.Audit.Events = map[string]bool{"security": false}
+	if err := validateServerConfig(cfg); err != nil {
+		t.Fatalf("validateServerConfig returned error: %v", err)
+	}
+	if cfg.Server.Logs.Audit.Events["security"] || !cfg.Server.Logs.Audit.Events["backup"] || !cfg.Server.Logs.Audit.Events["configuration"] {
+		t.Fatalf("audit category defaults did not preserve explicit false and fill omitted values: %#v", cfg.Server.Logs.Audit.Events)
+	}
+	serialized := formatLogsYAML(cfg.Server.Logs)
+	for _, expected := range []string{"events:", "security: false", "include_user_agent: true", "mask_emails: true", "token_usage: false"} {
+		if !strings.Contains(serialized, expected) {
+			t.Errorf("serialized audit config is missing %q: %s", expected, serialized)
+		}
+	}
+}
+
 func TestSEOVerificationConfigValidation(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.Server.SEO.Verification = VerificationSEOConfig{
@@ -178,7 +205,7 @@ func TestLoadReadFileFails(t *testing.T) {
 		t.Fatalf("failed to create directory at config path: %v", err)
 	}
 
-	if _, err := Load(path); err == nil {
+	if _, err := LoadFile(path); err == nil {
 		t.Fatal("expected error reading config from a directory path")
 	}
 }
@@ -191,7 +218,7 @@ func TestMigrateYmlToYamlMigratesFromSibling(t *testing.T) {
 		t.Fatalf("failed to write test config: %v", err)
 	}
 
-	cfg, err := Load(ymlPath)
+	cfg, err := LoadFile(ymlPath)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -232,12 +259,30 @@ func TestDefaultConfig(t *testing.T) {
 	}
 }
 
+func TestCacheConfigurationDefaultsAndURLSelection(t *testing.T) {
+	settings := DefaultConfig().Server.Cache
+	if settings.Type != "memory" || settings.PoolSize != 10 || settings.MinIdle != 2 {
+		t.Fatalf("unexpected cache defaults: %+v", settings)
+	}
+	settings.URL = "valkeys://:secret@cache.example.test:6379/2"
+	if err := validateCacheConfig(&settings); err != nil {
+		t.Fatal(err)
+	}
+	if settings.Type != "valkey" || !settings.TLS {
+		t.Fatalf("cache URL did not select Valkey TLS: %+v", settings)
+	}
+	settings.URL = "jdbc:redis://cache.example.test"
+	if err := validateCacheConfig(&settings); err == nil || !strings.Contains(err.Error(), "use the URL form") {
+		t.Fatalf("invalid cache URL error=%v", err)
+	}
+}
+
 func TestLoadLegacyUpdateChannel(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server.yml")
 	if err := os.WriteFile(path, []byte("server:\n  update_branch: daily\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := Load(path)
+	cfg, err := LoadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +305,7 @@ func TestLoadCreatesDefaultWhenMissing(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yml")
 
-	cfg, err := Load(path)
+	cfg, err := LoadFile(path)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -269,6 +314,20 @@ func TestLoadCreatesDefaultWhenMissing(t *testing.T) {
 	}
 	if !strings.HasPrefix(cfg.Server.Token, "adm_") || len(cfg.Server.Token) != 36 {
 		t.Errorf("expected a generated 32-character operator token, got %q", cfg.Server.Token)
+	}
+	if !containsString(cfg.GeneratedSecrets, "server.token") {
+		t.Errorf("first-run operator token is not marked for audit: %v", cfg.GeneratedSecrets)
+	}
+	configData, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(configData), cfg.Server.Token) {
+		t.Fatal("first-run operator token remained in the main config file")
+	}
+	secretData, err := os.ReadFile(filepath.Join(dir, "secrets.yml"))
+	if err != nil || !strings.Contains(string(secretData), cfg.Server.Token) {
+		t.Fatalf("operator token was not saved to secrets.yml: %v", err)
 	}
 	port, err := strconv.Atoi(cfg.Server.Port)
 	if err != nil || port < 64000 || port > 64999 {
@@ -299,7 +358,7 @@ web-ui:
 		t.Fatalf("failed to write test config: %v", err)
 	}
 
-	cfg, err := Load(path)
+	cfg, err := LoadFile(path)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -325,7 +384,7 @@ func TestLoadInvalidYAML(t *testing.T) {
 		t.Fatalf("failed to write test config: %v", err)
 	}
 
-	if _, err := Load(path); err == nil {
+	if _, err := LoadFile(path); err == nil {
 		t.Fatal("expected error for invalid YAML")
 	}
 }
@@ -335,7 +394,7 @@ func TestLoadIgnoresUnknownFieldsAndKeepsDefaults(t *testing.T) {
 	if err := os.WriteFile(path, []byte("server:\n  unknown_setting: true\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := Load(path)
+	cfg, err := LoadFile(path)
 	if err != nil {
 		t.Fatalf("Load returned error for an unknown setting: %v", err)
 	}
@@ -351,7 +410,7 @@ func TestLoadUsesFlexibleBooleanValues(t *testing.T) {
 	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := Load(path)
+	cfg, err := LoadFile(path)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -367,7 +426,7 @@ func TestMigrateYamlToYml(t *testing.T) {
 		t.Fatalf("failed to write test config: %v", err)
 	}
 
-	cfg, err := Load(yamlPath)
+	cfg, err := LoadFile(yamlPath)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -434,7 +493,7 @@ func TestSetPort(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yml")
 
-	if _, err := Load(path); err != nil {
+	if _, err := LoadFile(path); err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
 
@@ -449,7 +508,7 @@ func TestSetPort(t *testing.T) {
 func TestGetTheme(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yml")
-	if _, err := Load(path); err != nil {
+	if _, err := LoadFile(path); err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
 	if GetTheme() != "dark" {
@@ -537,7 +596,7 @@ func TestLoadMergesOrderedYAMLDropins(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cfg, err := Load(path)
+	cfg, err := LoadFile(path)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -595,7 +654,7 @@ func TestMigrateAreaSectionsAndKeepExistingDropinValues(t *testing.T) {
 func TestGeneratedOperatorTokenIsStoredOnlyInSecrets(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "server.yml")
-	cfg, err := Load(path)
+	cfg, err := LoadFile(path)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -619,5 +678,41 @@ func TestGeneratedOperatorTokenIsStoredOnlyInSecrets(t *testing.T) {
 	}
 	if info.Mode().Perm() != 0600 {
 		t.Fatalf("secrets permissions=%v", info.Mode().Perm())
+	}
+}
+
+func TestEarlyServerSettingsIncludesDaemonizeAndPIDFileDropins(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "server.yml")
+	if err := os.WriteFile(configPath, []byte("server:\n  port: 8080\n  address: 127.0.0.1\n  daemonize: false\n  pidfile: false\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	dropinDir := filepath.Join(dir, "yaml.d")
+	if err := os.MkdirAll(dropinDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dropinDir, "runtime.yml"), []byte("server:\n  daemonize: true\n  pidfile: true\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	port, address, daemonize, pidfile, err := EarlyServerSettings(configPath)
+	if err != nil {
+		t.Fatalf("EarlyServerSettings returned error: %v", err)
+	}
+	if port != "8080" || address != "127.0.0.1" || !daemonize || !pidfile {
+		t.Fatalf("early settings = (%q, %q, %t, %t), want (8080, 127.0.0.1, true, true)", port, address, daemonize, pidfile)
+	}
+}
+
+func TestEarlyServerSettingsDefaultsPIDFileEnabled(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.yml")
+	if err := os.WriteFile(path, []byte("server:\n  port: 8080\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, daemonize, pidfile, err := EarlyServerSettings(path)
+	if err != nil {
+		t.Fatalf("EarlyServerSettings returned error: %v", err)
+	}
+	if daemonize || !pidfile {
+		t.Fatalf("early defaults daemonize=%t pidfile=%t, want false and true", daemonize, pidfile)
 	}
 }

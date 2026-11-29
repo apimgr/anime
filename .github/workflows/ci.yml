@@ -2,9 +2,11 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**', '.claude/**']
   pull_request:
-    branches: [main, master]
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**', '.claude/**']
   schedule:
     - cron: '0 6 * * 1'
   workflow_dispatch:
@@ -18,26 +20,30 @@ concurrency:
 
 env:
   PROJECT_NAME: anime
+  PROJECT_ORG: apimgr
+  INTERNAL_NAME: anime
 
 jobs:
   lint:
     runs-on: ubuntu-26.04
     if: github.event_name != 'schedule'
     container:
-      image: casjaysdev/go@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a
+      image: casjaysdev/go:latest
       options: "--user 0:0"
     env:
       CGO_ENABLED: "0"
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
       - run: go vet ./...
-      - run: GOTOOLCHAIN=go1.26.4 staticcheck ./...
+      - run: staticcheck ./...
+      - name: Lint shell scripts
+        run: shellcheck tests/*.sh && shfmt -d -i 2 -ci tests/*.sh
 
   test:
     runs-on: ubuntu-26.04
     if: github.event_name != 'schedule'
     container:
-      image: casjaysdev/go@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a
+      image: casjaysdev/go:latest
       options: "--user 0:0"
     env:
       CGO_ENABLED: "0"
@@ -45,10 +51,12 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
       - name: Run tests with coverage
         run: |
-          mkdir -p "/tmp/${{ github.repository_owner }}"
-          COVDIR=$(mktemp -d "/tmp/${{ github.repository_owner }}/$(basename "${{ github.repository }}")-XXXXXX")
+          mkdir -p "${TMPDIR:-/tmp}/${PROJECT_ORG}"
+          COVDIR=$(mktemp -d "${TMPDIR:-/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}-XXXXXX")
           echo "COVDIR=$COVDIR" >> "$GITHUB_ENV"
-          go test -buildvcs=false -v -cover -timeout 30m -coverprofile="$COVDIR/coverage.out" ./...
+          mkdir -p "$COVDIR/data"
+          TMPDIR="$COVDIR" go test -buildvcs=false -v -cover ./... -args -test.gocoverdir="$COVDIR/data"
+          go tool covdata textfmt -i="$COVDIR/data" -o="$COVDIR/coverage.out"
       - name: Enforce coverage threshold
         run: |
           THRESHOLD=60
@@ -58,13 +66,23 @@ jobs:
             exit 1
           fi
           echo "Coverage: $PCT%"
+      - name: Upload coverage report
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: coverage-report
+          path: |
+            ${{ env.COVDIR }}/coverage.out
+          retention-days: 30
+      - name: Remove coverage data
+        if: always()
+        run: rm -rf "$COVDIR"
 
   build:
     needs: [lint, test]
     runs-on: ubuntu-26.04
     if: github.event_name != 'schedule'
     container:
-      image: casjaysdev/go@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a
+      image: casjaysdev/go:latest
       options: "--user 0:0"
     env:
       CGO_ENABLED: "0"
@@ -75,7 +93,7 @@ jobs:
   vuln-scan:
     runs-on: ubuntu-26.04
     container:
-      image: casjaysdev/go@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a
+      image: casjaysdev/go:latest
       options: "--user 0:0"
     env:
       GOFLAGS: -buildvcs=false
@@ -103,9 +121,11 @@ jobs:
           else
             RESULTS="verified"
           fi
-          echo "base=$BASE" >> "$GITHUB_OUTPUT"
-          echo "head=$HEAD" >> "$GITHUB_OUTPUT"
-          echo "results=$RESULTS" >> "$GITHUB_OUTPUT"
+          {
+            echo "base=$BASE"
+            echo "head=$HEAD"
+            echo "results=$RESULTS"
+          } >> "$GITHUB_OUTPUT"
 
       - name: TruffleHog secret scan
         uses: trufflesecurity/trufflehog@37b77001d0174ebec2fcca2bd83ff83a6d45a3ab  # v3.95.3
@@ -134,37 +154,6 @@ jobs:
             exit 1
           fi
 
-  coverage:
-    needs: [build]
-    runs-on: ubuntu-26.04
-    if: github.event_name != 'schedule'
-    container:
-      image: casjaysdev/go@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a
-      options: "--user 0:0"
-    env:
-      CGO_ENABLED: "0"
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
-      - name: Generate coverage report
-        run: |
-          REPO_NAME=$(basename "$GITHUB_REPOSITORY")
-          mkdir -p "/tmp/$GITHUB_REPOSITORY_OWNER"
-          COVDIR=$(mktemp -d "/tmp/$GITHUB_REPOSITORY_OWNER/${REPO_NAME}-XXXXXX")
-          go test -buildvcs=false -v -cover -timeout 30m -coverprofile="$COVDIR/coverage.out" ./...
-          go tool cover -html="$COVDIR/coverage.out" -o "$COVDIR/coverage.html"
-          PCT=$(go tool cover -func="$COVDIR/coverage.out" | awk '/^total:/ {gsub("%","",$3); print int($3)}')
-          echo "Total coverage: $PCT%"
-          cp "$COVDIR/coverage.out" coverage.out
-          cp "$COVDIR/coverage.html" coverage.html
-      - name: Upload coverage report
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: coverage-report
-          path: |
-            coverage.out
-            coverage.html
-          retention-days: 30
-
   image-scan:
     runs-on: ubuntu-26.04
     steps:
@@ -172,18 +161,33 @@ jobs:
       - name: Build image for scanning
         if: hashFiles('docker/Dockerfile') != ''
         run: docker build -t local/scan-target:ci -f docker/Dockerfile .
+      - name: Verify standard image contract
+        if: hashFiles('docker/Dockerfile') != ''
+        run: ./tests/image_check.sh local/scan-target:ci
+      - name: Build development image for scanning
+        if: hashFiles('docker/Dockerfile.dev') != ''
+        run: docker build -t local/scan-target:devel -f docker/Dockerfile.dev .
+      - name: Verify development image contract
+        if: hashFiles('docker/Dockerfile.dev') != ''
+        run: ./tests/image_check.sh local/scan-target:devel
       - name: Scan image (Trivy)
         if: hashFiles('docker/Dockerfile') != ''
         run: |
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
             aquasec/trivy:0.70.0@sha256:be1190afcb28352bfddc4ddeb71470835d16462af68d310f9f4bca710961a41e image --exit-code 1 --severity CRITICAL,HIGH local/scan-target:ci
 
+      - name: Scan development image (Trivy)
+        if: hashFiles('docker/Dockerfile.dev') != ''
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:0.70.0@sha256:be1190afcb28352bfddc4ddeb71470835d16462af68d310f9f4bca710961a41e image --exit-code 1 --severity CRITICAL,HIGH local/scan-target:devel
+
   upload-artifacts:
     needs: [build]
     runs-on: ubuntu-26.04
     if: github.event_name != 'schedule'
     container:
-      image: casjaysdev/go@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a
+      image: casjaysdev/go:latest
       options: "--user 0:0"
     env:
       CGO_ENABLED: "0"
@@ -195,7 +199,7 @@ jobs:
           echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
           BUILD_EPOCH=$(date -u +%s)
           echo "BUILD_EPOCH=${BUILD_EPOCH}" >> "$GITHUB_ENV"
-          echo "BUILD_DATE=$(date -u -d @${BUILD_EPOCH} +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+          echo "BUILD_DATE=$(date -u -d "@${BUILD_EPOCH}" +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
       - name: Build linux/amd64 binary
         env:
           GOOS: linux

@@ -17,6 +17,7 @@ Successful REST responses use the documented `ok`/`data` envelope, except health
 | GET | `/api/v1/stats` | None | Runtime and collection statistics |
 | GET | `/api/v1/server/{about,help,privacy,terms,dpo}` | None | Informational content and privacy contact |
 | GET, POST | `/api/v1/server/contact` | None | Contact/report form metadata and submission |
+| POST | `/api/v1/server/reports/{name}` | None | Browser CSP, NEL, and other reporting endpoint; accepts `application/csp-report` or `application/reports+json`, is rate-limited per IP, and returns 204 without echoing report data |
 | GET | `/api/v1/server/security` | None | Security contacts, policy, expiry, and key metadata |
 | GET | `/api/v1/server/security/{policy,thanks}` | None | Disclosure policy and researcher acknowledgments |
 | GET | `/api/v1/server/healthz` | None | Health status; HTTP 503 when unhealthy |

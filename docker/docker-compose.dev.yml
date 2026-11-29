@@ -23,7 +23,6 @@ services:
       DATA_DIR: /data/anime
       LOG_DIR: /data/log/anime
       TZ: ${TZ:-America/New_York}
-      ENABLE_TOR: "true"
     volumes:
       - ./volumes/config:/config
       - ./volumes/data:/data

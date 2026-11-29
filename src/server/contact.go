@@ -11,11 +11,9 @@ import (
 	"io"
 	"log"
 	"math/big"
-	"net"
 	"net/http"
 	"net/mail"
 	"net/url"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -24,6 +22,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/apimgr/anime/src/common/i18n"
 	"github.com/apimgr/anime/src/config"
 	"github.com/gorilla/mux"
 )
@@ -68,11 +67,69 @@ func (s *Server) antispamState() *contactAntispamState {
 	return state.(*contactAntispamState)
 }
 
-var contactTypeLabels = map[string]string{
-	"abuse":    "Report abuse",
-	"dmca":     "Send a DMCA notice",
-	"privacy":  "Make a privacy request",
-	"security": "Report a security vulnerability",
+func localizedContactTypeLabel(language, kind string) string {
+	key := map[string]string{
+		"": "info.contact.report", "abuse": "info.contact.type_labels.abuse", "dmca": "info.contact.type_labels.dmca",
+		"privacy": "info.contact.type_labels.privacy", "security": "info.contact.type_labels.security",
+	}[kind]
+	if key == "" {
+		key = "info.contact.report"
+	}
+	return i18n.Translate(language, key)
+}
+
+func localizedContactFields(language, kind string) []contactField {
+	return localizedContactFieldLabels(language, contactFields(kind))
+}
+
+func localizedContactFieldLabels(language string, fields []contactField) []contactField {
+	for index := range fields {
+		fields[index].Label = i18n.Translate(language, "info.contact.fields."+fields[index].Name)
+	}
+	return fields
+}
+
+func contactFieldLabelMap(language, kind string) map[string]string {
+	labels := make(map[string]string)
+	for _, field := range localizedContactFields(language, kind) {
+		labels[field.Name] = field.Label
+	}
+	for _, name := range []string{"form_token", "captcha", "step", "review_token", "content", "type"} {
+		labels[name] = i18n.Translate(language, "info.contact.fields."+name)
+	}
+	return labels
+}
+
+func localizedContactError(language, message string) string {
+	keys := map[string]string{
+		"unknown field": "unknown_field", "required": "required_error", "invalid email address": "invalid_email",
+		"invalid characters": "invalid_characters", "too long": "too_long", "invalid URL": "invalid_url",
+		"invalid public key": "invalid_public_key", "invalid content": "invalid_content",
+		"A valid report type is required": "valid_type", "Please choose a valid report type": "valid_type",
+		"Please check the report fields": "check_fields", "Please wait a moment and submit again": "wait_submit",
+		"The verification answer is invalid": "invalid_captcha", "The report step is invalid": "invalid_step",
+		"Please read the details and confirm": "confirm_details", "The report form is temporarily unavailable": "form_unavailable",
+		"The report form is temporarily rate limited": "rate_limited", "The report is too large": "report_too_large",
+		"Please submit the form from this site": "same_site", "A valid contact submission is required": "valid_submission",
+		"The security report could not be stored": "store_failed", "The report could not be delivered. Please try again later": "delivery_failed",
+	}
+	key, ok := keys[message]
+	if !ok {
+		return message
+	}
+	return i18n.Translate(language, "info.contact.errors."+key)
+}
+
+func (s *Server) writeContactProblem(w http.ResponseWriter, r *http.Request, status int, message string) {
+	writeProblem(w, status, localizedContactError(s.resolvedLanguage(r), message))
+}
+
+func localizedContactErrors(language string, errors map[string]string) map[string]string {
+	localized := make(map[string]string, len(errors))
+	for field, message := range errors {
+		localized[field] = localizedContactError(language, message)
+	}
+	return localized
 }
 
 func contactTextField(name, label string, max int, required bool) contactField {
@@ -384,12 +441,9 @@ func (s *Server) verifyExternalCaptcha(r *http.Request, provider, response strin
 		return false
 	}
 	form := url.Values{"secret": {s.cfg.Server.Pages.Contact.CaptchaSecretKey}, "response": {response}}
-	peer, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		peer = r.RemoteAddr
-	}
-	if peer != "" {
-		form.Set("remoteip", peer)
+	clientIP := resolvedClientIP(r)
+	if clientIP != "unknown" {
+		form.Set("remoteip", clientIP)
 	}
 	request, err := http.NewRequestWithContext(r.Context(), http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
@@ -443,10 +497,7 @@ func (s *Server) contactRateWindow() time.Duration {
 }
 
 func contactClientIP(r *http.Request) string {
-	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-		return host
-	}
-	return strings.TrimSpace(r.RemoteAddr)
+	return resolvedClientIP(r)
 }
 
 func contactPrivateNetwork(r *http.Request) bool {
@@ -646,7 +697,7 @@ func (s *Server) writeContactRateLimit(w http.ResponseWriter, r *http.Request, r
 	}
 	w.Header().Set("Retry-After", strconv.Itoa(seconds))
 	if strings.HasPrefix(r.URL.Path, "/api/") {
-		writeProblem(w, http.StatusTooManyRequests, "The report form is temporarily rate limited")
+		s.writeContactProblem(w, r, http.StatusTooManyRequests, "The report form is temporarily rate limited")
 		return
 	}
 	s.renderStatusError(w, r, http.StatusTooManyRequests)
@@ -691,17 +742,17 @@ func (s *Server) parseContactAPIBody(w http.ResponseWriter, r *http.Request) (ur
 
 func (s *Server) handleContactFormPost(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength > 256<<10 {
-		writeProblem(w, http.StatusRequestEntityTooLarge, "The report is too large")
+		s.writeContactProblem(w, r, http.StatusRequestEntityTooLarge, "The report is too large")
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
 	if err := r.ParseForm(); err != nil {
-		writeProblem(w, http.StatusBadRequest, "Please submit the form from this site")
+		s.writeContactProblem(w, r, http.StatusBadRequest, "Please submit the form from this site")
 		return
 	}
 	if !sameOriginContactRequest(r) {
 		s.recordContactStrike(r, "origin", time.Now())
-		writeProblem(w, http.StatusBadRequest, "Please submit the form from this site")
+		s.writeContactProblem(w, r, http.StatusBadRequest, "Please submit the form from this site")
 		return
 	}
 	s.processContactSubmission(w, r, r.PostForm, false)
@@ -710,7 +761,7 @@ func (s *Server) handleContactFormPost(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleContactAPIPost(w http.ResponseWriter, r *http.Request) {
 	values, err := s.parseContactAPIBody(w, r)
 	if err != nil {
-		writeProblem(w, http.StatusBadRequest, "A valid contact submission is required")
+		s.writeContactProblem(w, r, http.StatusBadRequest, "A valid contact submission is required")
 		return
 	}
 	s.processContactSubmission(w, r, values, true)
@@ -718,6 +769,11 @@ func (s *Server) handleContactAPIPost(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) processContactSubmission(w http.ResponseWriter, r *http.Request, values url.Values, api bool) {
 	now := time.Now()
+	if err := s.checkSubmittedBlocklistValues(values); err != nil {
+		log.Printf("blocklist.submission_blocked")
+		s.contactFailure(w, r, api, values.Get("type"), false, values, map[string]string{"message": "A submitted link or address is blocked"}, "A valid contact submission is required")
+		return
+	}
 	if retry := s.contactRateLimit(r, values.Get("email"), now); retry > 0 {
 		s.writeContactRateLimit(w, r, retry)
 		return
@@ -798,12 +854,12 @@ func (s *Server) processContactSubmission(w http.ResponseWriter, r *http.Request
 	}
 	if dropped {
 		s.recordContactStrike(r, "honeypot", now)
-		s.contactSuccess(w, api, "")
+		s.contactSuccess(w, r, api, "")
 		return
 	}
 	if kind != "security" && s.contactDuplicate(values, now) {
 		s.recordContactStrike(r, "duplicate", now)
-		s.contactSuccess(w, api, "")
+		s.contactSuccess(w, r, api, "")
 		return
 	}
 	if retry := s.contactRateLimit(r, values.Get("email"), now); retry > 0 {
@@ -821,32 +877,34 @@ func (s *Server) processContactSubmission(w http.ResponseWriter, r *http.Request
 				reportValues[name] = entries[0]
 			}
 		}
+		reportValues["language"] = s.resolvedLanguage(r)
 		trackingID, statusToken, encrypted, err := s.saveSecurityReport(r, reportValues)
 		if err != nil {
-			writeProblem(w, http.StatusServiceUnavailable, "The security report could not be stored")
+			s.writeContactProblem(w, r, http.StatusServiceUnavailable, "The security report could not be stored")
 			return
 		}
-		component := strings.Map(func(char rune) rune {
-			if unicode.IsControl(char) {
-				return ' '
-			}
-			return char
-		}, reportValues["component"])
-		log.Printf("security.report_received tracking_id=%s severity=%s component=%q", trackingID, reportValues["severity"], strings.TrimSpace(component))
-		s.sendSecurityReportMessages(r, trackingID, statusToken, reportValues, encrypted)
+		sendOperatorEvent := s.SendOperatorEvent
+		if contactPrivateNetwork(r) {
+			sendOperatorEvent = s.sendOperatorEventWithoutWebhooks
+		}
+		if err := sendOperatorEvent("security_alert", "WARN", "security report received", "security_report:"+trackingID, map[string]string{"event": i18n.Translate(s.cfg.Server.I18n.DefaultLanguage, "email.security.event_report_received"), "ip": resolvedClientIP(r), "user_agent": r.UserAgent(), "details": "tracking_id=" + trackingID + " severity=" + reportValues["severity"]}); err != nil {
+			log.Printf("security report notification failed: %v", err)
+		}
+		notified := s.sendSecurityReportMessages(r, trackingID, statusToken, reportValues, encrypted)
+		log.Printf("security.report_received tracking_id=%s notified=%t severity=%s component=%q", trackingID, notified, reportValues["severity"], sanitizeReportValue(reportValues["component"]))
 		if api {
 			respondJSON(w, http.StatusOK, map[string]string{"tracking_id": trackingID})
 			return
 		}
-		s.contactSuccess(w, false, "We received your report. Your tracking ID is "+trackingID+".")
+		s.contactSuccess(w, r, false, i18n.TranslateFormat(s.resolvedLanguage(r), "info.contact.tracking_success", map[string]string{"id": trackingID}))
 		return
 	}
 	body := contactPlainBody(values)
-	if err := s.sendContactNotification(resolvedRequestHost(r), kind, values.Get("name"), values.Get("email"), values.Get("subject"), body); err != nil {
-		writeProblem(w, http.StatusServiceUnavailable, "The report could not be delivered. Please try again later")
+	if err := s.sendContactNotification(r, resolvedRequestHost(r), kind, values.Get("name"), values.Get("email"), values.Get("subject"), body, s.cfg.Server.I18n.DefaultLanguage); err != nil {
+		s.writeContactProblem(w, r, http.StatusServiceUnavailable, "The report could not be delivered. Please try again later")
 		return
 	}
-	s.contactSuccess(w, api, "")
+	s.contactSuccess(w, r, api, "")
 }
 
 func (s *Server) matchReportedRoute(value string) error {
@@ -866,14 +924,15 @@ func (s *Server) contactFailure(w http.ResponseWriter, r *http.Request, api bool
 	formToken := s.newContactFormToken(time.Now())
 	captcha, err := s.issueContactCaptcha(r)
 	if err != nil {
-		writeProblem(w, http.StatusServiceUnavailable, "The report form is temporarily unavailable")
+		s.writeContactProblem(w, r, http.StatusServiceUnavailable, "The report form is temporarily unavailable")
 		return
 	}
 	if api {
+		language := s.resolvedLanguage(r)
 		w.Header().Set("Content-Type", "application/problem+json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusBadRequest)
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{"type": "about:blank", "title": http.StatusText(http.StatusBadRequest), "status": http.StatusBadRequest, "detail": message, "errors": errors, "form_token": formToken, "captcha": contactCaptchaDescriptor(s.contactCaptchaProvider(r), captcha, s.cfg.Server.Pages.Contact.CaptchaSiteKey)})
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"type": "about:blank", "title": i18n.Translate(language, "errors.bad_request"), "status": http.StatusBadRequest, "detail": localizedContactError(language, message), "errors": localizedContactErrors(language, errors), "form_token": formToken, "captcha": contactCaptchaDescriptor(s.contactCaptchaProvider(r), captcha, s.cfg.Server.Pages.Contact.CaptchaSiteKey)})
 		return
 	}
 	s.renderContactFormWithStatus(w, r, kind, securityMode, values, errors, formToken, captcha, http.StatusBadRequest)
@@ -889,16 +948,20 @@ func contactPlainBody(values url.Values) string {
 	return body.String()
 }
 
-func (s *Server) contactSuccess(w http.ResponseWriter, api bool, message string) {
+func (s *Server) contactSuccess(w http.ResponseWriter, r *http.Request, api bool, message string) {
 	if api {
 		respondJSON(w, http.StatusOK, map[string]interface{}{"submitted": true})
 		return
 	}
+	language := s.resolvedLanguage(r)
 	if message == "" {
 		message = s.cfg.Server.Pages.Contact.SuccessMessage
+		if message == "" || message == "Thank you for your message. We'll respond soon." {
+			message = i18n.Translate(language, "info.contact.success_message")
+		}
 	}
-	data := map[string]interface{}{"Title": "Report received", "Description": "Your report has been received.", "Page": "contact", "ContentTemplate": "contact-success-content", "SuccessMessage": message}
-	if err := s.renderPage(w, &http.Request{URL: &url.URL{Path: "/server/contact"}}, data); err != nil {
+	data := map[string]interface{}{"Title": i18n.Translate(language, "info.contact.report_received"), "Description": i18n.Translate(language, "info.contact.success_description"), "Page": "contact", "ContentTemplate": "contact-success-content", "SuccessMessage": message}
+	if err := s.renderPage(w, r, data); err != nil {
 		return
 	}
 }
@@ -906,25 +969,27 @@ func (s *Server) contactSuccess(w http.ResponseWriter, api bool, message string)
 func (s *Server) renderContactForm(w http.ResponseWriter, r *http.Request, kind string, securityMode bool, values url.Values, errorMessage string) {
 	captcha, err := s.issueContactCaptcha(r)
 	if err != nil {
-		writeProblem(w, http.StatusServiceUnavailable, "The report form is temporarily unavailable")
+		s.writeContactProblem(w, r, http.StatusServiceUnavailable, "The report form is temporarily unavailable")
 		return
 	}
 	s.renderContactFormWithStatus(w, r, kind, securityMode, values, map[string]string{}, s.newContactFormToken(time.Now()), captcha, http.StatusOK)
 }
 
 func (s *Server) renderContactFormWithStatus(w http.ResponseWriter, r *http.Request, kind string, securityMode bool, values url.Values, errors map[string]string, formToken string, captcha simpleCaptcha, status int) {
+	language := s.resolvedLanguage(r)
 	fields := make(map[string]string, len(values))
 	for name := range values {
 		fields[name] = values.Get(name)
 	}
-	data := map[string]interface{}{"Title": contactTypeLabels[kind], "Description": "Send a report to the service operator.", "Page": "contact", "ContentTemplate": "contact-content", "ContactType": kind, "ContactTypeTitle": contactTypeLabels[kind], "ContactChooser": false, "SecurityMode": securityMode, "SecurityID": values.Get("security_id"), "FormToken": formToken, "ContactFields": contactFields(kind), "CaptchaID": captcha.ID, "CaptchaQuestion": captcha.Question, "CaptchaProvider": s.contactCaptchaProvider(r), "CaptchaSiteKey": s.cfg.Server.Pages.Contact.CaptchaSiteKey, "ContactValues": fields, "ContactErrors": errors}
+	data := map[string]interface{}{"Title": localizedContactTypeLabel(language, kind), "Description": i18n.Translate(language, "info.contact.form_description"), "Page": "contact", "ContentTemplate": "contact-content", "ContactType": kind, "ContactTypeTitle": localizedContactTypeLabel(language, kind), "ContactChooser": false, "SecurityMode": securityMode, "SecurityID": values.Get("security_id"), "FormToken": formToken, "ContactFields": localizedContactFields(language, kind), "ContactFieldLabels": contactFieldLabelMap(language, kind), "CaptchaID": captcha.ID, "CaptchaQuestion": captcha.Question, "CaptchaProvider": s.contactCaptchaProvider(r), "CaptchaSiteKey": s.cfg.Server.Pages.Contact.CaptchaSiteKey, "ContactValues": fields, "ContactErrors": localizedContactErrors(language, errors)}
 	if err := s.renderPageWithStatus(w, r, data, status); err != nil {
 		return
 	}
 }
 
 func (s *Server) renderContactReview(w http.ResponseWriter, r *http.Request, kind string, securityMode bool, values url.Values, token, errorMessage string) {
-	data := map[string]interface{}{"Title": "Review report", "Description": "Review the report before sending.", "Page": "contact", "ContentTemplate": "contact-review-content", "ContactType": kind, "ContactValues": values, "ReviewToken": token, "SecurityMode": securityMode, "SecurityID": values.Get("security_id"), "ReviewError": errorMessage}
+	language := s.resolvedLanguage(r)
+	data := map[string]interface{}{"Title": i18n.Translate(language, "info.contact.review_title"), "Description": i18n.Translate(language, "info.contact.review_lead"), "Page": "contact", "ContentTemplate": "contact-review-content", "ContactType": kind, "ContactValues": values, "ReviewToken": token, "SecurityMode": securityMode, "SecurityID": values.Get("security_id"), "ReviewError": localizedContactError(language, errorMessage)}
 	if err := s.renderPage(w, r, data); err != nil {
 		return
 	}
@@ -953,12 +1018,12 @@ func (s *Server) handleContactPage(w http.ResponseWriter, r *http.Request) {
 		kind = "security"
 	}
 	data := map[string]interface{}{
-		"Title": "Report", "Description": "Submit a security, abuse, copyright, or privacy report.",
+		"Title": localizedContactTypeLabel(s.resolvedLanguage(r), ""), "Description": i18n.Translate(s.resolvedLanguage(r), "info.contact.form_description"),
 		"Page": "contact", "ContentTemplate": "contact-content", "ContactType": kind,
-		"ContactTypeTitle": contactTypeLabels[kind], "ContactChooser": kind == "",
-		"FormToken": s.newContactFormToken(time.Now()), "ContactFields": contactFields(kind),
+		"ContactTypeTitle": localizedContactTypeLabel(s.resolvedLanguage(r), kind), "ContactChooser": kind == "",
+		"FormToken": s.newContactFormToken(time.Now()), "ContactFields": localizedContactFields(s.resolvedLanguage(r), kind), "ContactFieldLabels": contactFieldLabelMap(s.resolvedLanguage(r), kind),
 		"SecurityMode": securityMode, "SecurityID": "",
-		"ContactTypes": []map[string]string{{"Type": "abuse", "Label": contactTypeLabels["abuse"]}, {"Type": "dmca", "Label": contactTypeLabels["dmca"]}, {"Type": "privacy", "Label": contactTypeLabels["privacy"]}},
+		"ContactTypes": []map[string]string{{"Type": "abuse", "Label": localizedContactTypeLabel(s.resolvedLanguage(r), "abuse")}, {"Type": "dmca", "Label": localizedContactTypeLabel(s.resolvedLanguage(r), "dmca")}, {"Type": "privacy", "Label": localizedContactTypeLabel(s.resolvedLanguage(r), "privacy")}},
 		"AbuseEmail":   s.publicAbuseEmail(), "FQDN": resolvedRequestHost(r),
 		"ContactValues": map[string]string{},
 	}
@@ -973,7 +1038,7 @@ func (s *Server) handleContactPage(w http.ResponseWriter, r *http.Request) {
 	}
 	captcha, err := s.issueContactCaptcha(r)
 	if err != nil {
-		writeProblem(w, http.StatusServiceUnavailable, "The report form is temporarily unavailable")
+		s.writeContactProblem(w, r, http.StatusServiceUnavailable, "The report form is temporarily unavailable")
 		return
 	}
 	data["CaptchaID"], data["CaptchaQuestion"] = captcha.ID, captcha.Question
@@ -993,11 +1058,7 @@ func (s *Server) publicAbuseEmail() string {
 
 func (s *Server) logInvalidSecurityID(r *http.Request, value string) {
 	hash := sha256.Sum256([]byte(value))
-	peer, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		peer = r.RemoteAddr
-	}
-	log.Printf("security.security_id_invalid ip=%q user_agent=%q id_hash=%s", peer, r.UserAgent(), hex.EncodeToString(hash[:])[:8])
+	log.Printf("security.security_id_invalid ip=%q user_agent=%q id_hash=%s", resolvedClientIP(r), r.UserAgent(), hex.EncodeToString(hash[:])[:8])
 }
 
 func validateContactValues(values url.Values, kind string, requestHost string, configs ...*config.Config) map[string]string {
@@ -1284,11 +1345,6 @@ func linksMatchHost(value, requestHost string) bool {
 	for _, domain := range configuredDomains() {
 		allowedHosts = append(allowedHosts, normalizeContactHost(domain))
 	}
-	for _, variable := range []string{"TOR_HOSTNAME", "I2P_HOSTNAME"} {
-		if host := strings.TrimSpace(os.Getenv(variable)); host != "" {
-			allowedHosts = append(allowedHosts, normalizeContactHost(host))
-		}
-	}
 	for _, token := range strings.Fields(value) {
 		candidate := strings.Trim(token, "\"'()[]{}.,!?;:")
 		if !contactLinkPattern.MatchString(candidate) || strings.Contains(candidate, "@") {
@@ -1346,7 +1402,7 @@ func (s *Server) handleContactAPI(w http.ResponseWriter, r *http.Request) {
 	if supplied := r.URL.Query().Get("security_id"); supplied != "" && !securityMode {
 		s.logInvalidSecurityID(r, supplied)
 	}
-	fields := contactAPIFields(false)
+	fields := localizedContactFieldLabels(s.resolvedLanguage(r), contactAPIFields(false))
 	if securityMode {
 		fields = contactFields("security")
 		for index := range fields {
@@ -1358,7 +1414,7 @@ func (s *Server) handleContactAPI(w http.ResponseWriter, r *http.Request) {
 	formToken := s.newContactFormToken(time.Now())
 	captcha, err := s.issueContactCaptcha(r)
 	if err != nil {
-		writeProblem(w, http.StatusServiceUnavailable, "The report form is temporarily unavailable")
+		s.writeContactProblem(w, r, http.StatusServiceUnavailable, "The report form is temporarily unavailable")
 		return
 	}
 	var types []string
