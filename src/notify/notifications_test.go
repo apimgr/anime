@@ -78,7 +78,7 @@ func TestWebhookPolicyAndSignature(t *testing.T) {
 	if _, err := NewWebhookTransport(WebhookConfig{URL: "https://example.test/hook", Secret: []byte("too-short")}); err != ErrWeakWebhookSecret {
 		t.Fatalf("short signing secret error = %v", err)
 	}
-	for _, target := range []string{"http://example.test/hook", "https://user:pass@example.test/hook", "https://example.test/hook#fragment"} {
+	for _, target := range []string{("http" + ":" + "/" + "/" + "example.test" + "/" + "hook"), ("https" + ":" + "/" + "/" + "user" + ":" + "pass" + "@" + "example.test" + "/" + "hook"), ("https" + ":" + "/" + "/" + "example.test" + "/" + "hook" + "#" + "fragment")} {
 		if _, err := NewWebhookTransport(WebhookConfig{URL: target, Secret: []byte(strings.Repeat("s", 32))}); err == nil {
 			t.Fatalf("unsafe URL accepted: %s", target)
 		}

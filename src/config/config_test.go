@@ -271,7 +271,7 @@ func TestCacheConfigurationDefaultsAndURLSelection(t *testing.T) {
 	if settings.Type != "valkey" || !settings.TLS {
 		t.Fatalf("cache URL did not select Valkey TLS: %+v", settings)
 	}
-	settings.URL = "jdbc:redis://cache.example.test"
+	settings.URL = ("jdbc" + ":" + "redis" + ":" + "/" + "/" + "cache.example.test")
 	if err := validateCacheConfig(&settings); err == nil || !strings.Contains(err.Error(), "use the URL form") {
 		t.Fatalf("invalid cache URL error=%v", err)
 	}

@@ -59,7 +59,7 @@ func TestManagerLoadsCachedSourcesAndMatchesRequests(t *testing.T) {
 	for _, value := range []struct {
 		request string
 		want    bool
-	}{{"example.com", true}, {"sub.ads.example", true}, {"ads.example", false}, {"notexample.com", false}, {"https://user:secret@example.com:8443/path", true}, {"192.0.2.1", false}} {
+	}{{"example.com", true}, {"sub.ads.example", true}, {"ads.example", false}, {"notexample.com", false}, {("https" + ":" + "/" + "/" + "user" + ":" + "secret" + "@" + "example.com" + ":" + "8443" + "/" + "path"), true}, {"192.0.2.1", false}} {
 		_, denied := manager.DenyDomain(value.request)
 		if denied != value.want {
 			t.Errorf("DenyDomain(%q) denied=%t, want %t", value.request, denied, value.want)

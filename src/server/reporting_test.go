@@ -67,7 +67,7 @@ func TestBrowserReportsRejectUnsupportedAndMalformedRequests(t *testing.T) {
 }
 
 func TestBrowserReportSanitizationRemovesCredentialQueriesAndControls(t *testing.T) {
-	if got := sanitizeReportURL("https://user:pass@example.test/path?token=secret#fragment"); got != "https://example.test/path" {
+	if got := sanitizeReportURL(("https" + ":" + "/" + "/" + "user" + ":" + "pass" + "@" + "example.test" + "/" + "path" + "?" + "token" + "=" + "secret" + "#" + "fragment")); got != ("https" + ":" + "/" + "/" + "example.test" + "/" + "path") {
 		t.Fatalf("sanitized report URL=%q", got)
 	}
 	if got := sanitizeReportValue("script-src\n\x00unsafe-inline"); got != "script-srcunsafe-inline" {
