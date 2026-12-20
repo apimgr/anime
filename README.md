@@ -61,7 +61,7 @@ anime-cli --server https://YOUR_SERVER status
 
 ## Configuration
 
-The server reads `server.yml`, ordered area files under `yaml.d/`, and `secrets.yml` in its configuration directory. First run generates the operator token in `secrets.yml`; keep that file private. Directory overrides are `CONFIG_DIR`, `DATA_DIR`, `CACHE_DIR`, `LOG_DIR`, `BACKUP_DIR`, `PID_FILE`, and `DATABASE_DIR`, with matching CLI flags where supported. `PORT` and `LISTEN` provide listen defaults, and `--port` and `--address` override them.
+The server reads `server.yml`, ordered drop-in files under `server.d/`, and `secrets.yml` in its configuration directory. First run generates the operator token in `secrets.yml`; keep that file private. Directory overrides are `CONFIG_DIR`, `DATA_DIR`, `CACHE_DIR`, `LOG_DIR`, `BACKUP_DIR`, `PID_FILE`, and `DATABASE_DIR`, with matching CLI flags where supported. `PORT` and `LISTEN` provide listen defaults, and `--port` and `--address` override them.
 
 See [Configuration](docs/configuration.md) for area-file placement, defaults, migrations, secrets, and the CLI profile format.
 

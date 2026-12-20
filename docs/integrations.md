@@ -45,7 +45,7 @@ The application starts Tor when its binary is available, and starts I2P accordin
 The `admin`, `security`, `abuse`, and `general` contact roles accept named
 webhook transports: Telegram, Discord, Slack, Mattermost, Pushover, Gotify,
 and generic HTTPS endpoints. Configure them under
-`server.contact.{role}.webhooks` in `yaml.d/contact.yml`. On startup, webhook
+`server.contact.{role}.webhooks` in `server.d/contact.yml`. On startup, webhook
 URLs and their generated 32-byte signing keys are moved to `secrets.yml` with
 mode `0600`; use the sibling `{transport}_secret` value to configure the
 receiving side.

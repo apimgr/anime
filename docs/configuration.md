@@ -1,28 +1,18 @@
 # Configuration
 
-Configuration is file-backed. The server merges built-in defaults, `server.yml`, ordered files in `yaml.d/`, and `secrets.yml` (last). The database stores application state such as anonymous owners and token records; it is not an operator configuration source.
+Configuration is file-backed. The server merges built-in defaults, `server.yml`, ordered drop-ins in `server.d/`, and `secrets.yml` (last). The database stores application state such as anonymous owners and token records; it is not an operator configuration source.
 
 ## Files and permissions
 
 | File | Purpose |
 |---|---|
 | `server.yml` | Node identity and listen settings, database, cache, TLS, proxy, and cluster settings |
-| `yaml.d/branding.yml` | Branding, SEO, and web UI settings |
-| `yaml.d/web.yml` | Web security, crawler rules, CORS, and URL behavior |
-| `yaml.d/pages.yml` | Page enablement and contact-form policy |
-| `yaml.d/contact.yml` | Public contact destinations and webhooks |
-| `yaml.d/privacy.yml` | Privacy, compliance, and tracking settings |
-| `yaml.d/security.yml` | Security, rate-limit, GeoIP, token, and data settings |
-| `yaml.d/logs.yml` | Log configuration |
-| `yaml.d/metrics.yml` | Metrics configuration |
-| `yaml.d/notifications.yml` | SMTP and notification configuration |
-| `yaml.d/maintenance.yml` | Scheduler, update, backup, and restore settings |
-| `yaml.d/app.yml` | Project-specific settings not assigned to another area file |
+| `server.d/*.yml` or `server.d/*.yaml` | Optional overrides, split into any operator-chosen files and names |
 | `secrets.yml` | Credentials only; merged last |
 
-All files are YAML. Drop-ins are merged in byte-wise filename order; maps merge recursively, while a later scalar or list replaces the earlier value. Hidden files, backups, non-YAML files, and subdirectories are ignored. `yaml.d/` uses mode `0700`; configuration files use mode `0600`. Unparseable files are ignored and logged. Invalid values should fall back to their defaults with a warning.
+All files are YAML. Drop-ins are merged in byte-wise filename order; maps merge recursively, while a later scalar or list replaces the earlier value. Hidden files, backups, non-YAML files, and subdirectories are ignored. `server.d/` uses mode `0700`; configuration files use mode `0600`. Unparseable files are ignored and logged. Invalid values should fall back to their defaults with a warning.
 
-On startup, legacy settings in `server.yml` are migrated into their assigned area files. The original is backed up as `server.yml.bak`; writes use private permissions. If a value already exists in its destination area file, that value takes precedence.
+The server does not split or move ordinary settings between configuration files. Earlier releases used `yaml.d/`; when `server.d/` is absent, startup renames `yaml.d/` to `server.d/`. If both directories exist, `server.d/` takes precedence and `yaml.d/` is ignored with a warning. A read-only configuration directory keeps `yaml.d/` in place and reads it as `server.d/`.
 
 ## First run and paths
 
@@ -43,39 +33,39 @@ Default directories are selected by the application. The directory variables bel
 | `I2P_ENABLED` | Overrides `server.i2p.enabled`; `--i2p` takes precedence. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_TLS`, `SMTP_FROM_NAME`, `SMTP_FROM_EMAIL` | Override SMTP delivery settings. Keep credentials in `secrets.yml` for file-based deployments. |
 | `DATABASE_DRIVER`, `DATABASE_URL`, `CACHE_URL` | First-run initialization only. These seed the saved database/cache connections and are ignored after setup. A connection URL containing credentials is stored in `secrets.yml`. |
-| `APPLICATION_NAME`, `APPLICATION_TAGLINE` | First-run initialization only; seed the application title and description in `yaml.d/branding.yml`. |
+| `APPLICATION_NAME`, `APPLICATION_TAGLINE` | First-run initialization only; seed the application title and description in `server.yml`. |
 
 The host-provided `HOSTNAME` may be used as a final FQDN discovery fallback. The companion CLI has its own `ANIME_*` variables; see [CLI reference](cli.md#environment-variables).
 
 ## Live configuration reload
 
-The server watches `server.yml`, `secrets.yml`, `yaml.d/`, and `assets/` (including nested asset directories). Changes are coalesced, all configuration files are re-merged, and the new live settings become active after in-flight HTTP requests complete. An unparseable file keeps its last valid copy; deleting a file removes its values from the merged configuration. Operator assets under `{config_dir}/assets/` are served from `/assets/` with revalidation caching.
+The server watches `server.yml`, `secrets.yml`, `server.d/`, and `assets/` (including nested asset directories). Changes are coalesced, all configuration files are re-merged, and the new live settings become active after in-flight HTTP requests complete. An unparseable file keeps its last valid copy; deleting a file removes its values from the merged configuration. Operator assets under `{config_dir}/assets/` are served from `/assets/` with revalidation caching.
 
 Branding, SEO, theme, notification delivery and preferences, rate and security rules, discovery output, feature toggles, and scheduler schedules apply live. `server.port`, `server.address`, `server.ssl`, `server.daemonize`, `server.pidfile`, `server.database`, and `server.tor` require a restart; changing them logs the setting names while keeping the current runtime values. `SIGHUP` is ignored because filesystem changes trigger reload automatically.
 
 ## Common settings
 
-| Setting | Area file | Purpose |
+| Setting | Example location | Purpose |
 |---|---|---|
 | `server.port`, `server.address`, `server.fqdn`, `server.mode`, `server.baseurl` | `server.yml` | Listen endpoint, public identity, operating mode, and path prefix |
 | `server.daemonize`, `server.pidfile` | `server.yml` | Manual-start background behavior and PID-file checking; service managers and application containers stay in the foreground, and PID files are skipped in containers |
 | `server.database.driver`, `.url`, `.pool.*` | `server.yml` | SQLite or libSQL connection and pool |
 | `server.cache.type`, `.url`, `.host`, `.port`, `.tls`, `.tls_skip_verify`, `.tls_ca`, `.tls_cert`, `.tls_key`, `.pool_size`, `.min_idle`, `.timeout`, `.prefix`, `.ttl` | `server.yml` | In-process cache or external Valkey/Redis; credentials are stored in `secrets.yml`. TLS certificate verification is opt-in; configure a CA or client certificate by a filename under `{config_dir}/ssl/` |
-| `server.tokens.max_linked`, `.cookie_max_age`, `.idle_purge_days` | `yaml.d/security.yml` | Owner-token policy |
-| `server.rate_limit.read`, `.write`, `.health`, `.strict`, `.auth_failures`, `.global_burst` | `yaml.d/security.yml` | Sliding-window limits for requests, sensitive actions, and failed authentication |
+| `server.tokens.max_linked`, `.cookie_max_age`, `.idle_purge_days` | `server.d/security.yml` | Owner-token policy |
+| `server.rate_limit.read`, `.write`, `.health`, `.strict`, `.auth_failures`, `.global_burst` | `server.d/security.yml` | Sliding-window limits for requests, sensitive actions, and failed authentication |
 | `server.trusted_proxies.additional`, `.client_ip_header` | `server.yml` | Trusted proxy addresses/CIDRs/DNS names and the pinned or automatic client-IP header |
-| `server.pages.contact.enabled`, `.captcha`, `.antispam.*` | `yaml.d/pages.yml` | Contact/report form and abuse controls |
-| `server.contact.*` | `yaml.d/contact.yml` | DPO, general, abuse, admin, and security contacts |
-| `server.notifications.email.smtp.*`, `.from.*`, `.reply_to`, `.events.*` | `yaml.d/notifications.yml` | SMTP connection, sender, reply address, and event routing |
-| `server.notifications.disk_low.*` | `yaml.d/notifications.yml` | Scheduled disk usage alerts and per-volume repeat interval |
-| `server.compliance.*` | `yaml.d/privacy.yml` | Optional compliance profiles; all are disabled by default |
+| `server.pages.contact.enabled`, `.captcha`, `.antispam.*` | `server.d/pages.yml` | Contact/report form and abuse controls |
+| `server.contact.*` | `server.d/contact.yml` | DPO, general, abuse, admin, and security contacts |
+| `server.notifications.email.smtp.*`, `.from.*`, `.reply_to`, `.events.*` | `server.d/notifications.yml` | SMTP connection, sender, reply address, and event routing |
+| `server.notifications.disk_low.*` | `server.d/notifications.yml` | Scheduled disk usage alerts and per-volume repeat interval |
+| `server.compliance.*` | `server.d/privacy.yml` | Optional compliance profiles; all are disabled by default |
 | `data.security_dir`, `data.cve.*`, `data.trivy.*` | `server.yml` | Security dataset storage and NVD/Trivy update settings |
-| `cli.binary_download.dir`, `.require_auth` | `yaml.d/maintenance.yml` | Operator-provisioned CLI release directory and optional bearer-token requirement for downloads |
-| `server.security.reports.retention_days` | `yaml.d/security.yml` | Closed-report retention |
-| `web.security.report_url`, `.contact`, `.policy`, `.keyservers`, `.publish_pgp_key` | `yaml.d/web.yml` | Security.txt, disclosure policy, and key publication |
-| `web.robots.allow`, `.deny` | `yaml.d/web.yml` | Crawler policy and sitemap inclusion |
-| `web.llms.enabled`, `.include_endpoints`, `.include_schemas`, `.custom_sections` | `yaml.d/web.yml` | LLM discovery output |
-| `server.update.branch`, `.auto_install`, `.defer_days`, `.cli_min_version` | `yaml.d/maintenance.yml` | Release channel and update behavior |
+| `cli.binary_download.dir`, `.require_auth` | `server.d/maintenance.yml` | Operator-provisioned CLI release directory and optional bearer-token requirement for downloads |
+| `server.security.reports.retention_days` | `server.d/security.yml` | Closed-report retention |
+| `web.security.report_url`, `.contact`, `.policy`, `.keyservers`, `.publish_pgp_key` | `server.d/web.yml` | Security.txt, disclosure policy, and key publication |
+| `web.robots.allow`, `.deny` | `server.d/web.yml` | Crawler policy and sitemap inclusion |
+| `web.llms.enabled`, `.include_endpoints`, `.include_schemas`, `.custom_sections` | `server.d/web.yml` | LLM discovery output |
+| `server.update.branch`, `.auto_install`, `.defer_days`, `.cli_min_version` | `server.d/maintenance.yml` | Release channel and update behavior |
 
 ### Trusted proxies
 
@@ -205,14 +195,14 @@ server:
     hipaa: false
     soc2: false
 ```
-| `server.scheduler.timezone`, `.catch_up_window`, `.tasks` | `yaml.d/maintenance.yml` | Built-in task schedules and retry settings |
-| `server.backup.*`, `server.restore.*` | `yaml.d/maintenance.yml` | Backup retention, encryption, and restore limits |
-| `server.geoip.*` | `yaml.d/security.yml` | GeoIP enablement and operator-authored country policies |
-| `server.metrics.*` | `yaml.d/metrics.yml` | Authenticated Prometheus, Grafana, and Loki endpoints |
+| `server.scheduler.timezone`, `.catch_up_window`, `.tasks` | `server.d/maintenance.yml` | Built-in task schedules and retry settings |
+| `server.backup.*`, `server.restore.*` | `server.d/maintenance.yml` | Backup retention, encryption, and restore limits |
+| `server.geoip.*` | `server.d/security.yml` | GeoIP enablement and operator-authored country policies |
+| `server.metrics.*` | `server.d/metrics.yml` | Authenticated Prometheus, Grafana, and Loki endpoints |
 
 ## Complete server settings index
 
-The following list covers the server configuration fields. A field's YAML area is shown in the preceding file table; legacy values are accepted during migration from `server.yml` and then written to their assigned area. Secret values are loaded from `secrets.yml` last.
+The following list covers the server configuration fields. File locations are examples: ordinary settings may be placed in `server.yml` or any `server.d/*.yml` or `server.d/*.yaml` drop-in. Secret values are loaded from `secrets.yml` last.
 
 | YAML key or key group | Fields and behavior |
 |---|---|
@@ -315,7 +305,7 @@ derived from the application directories.
 
 ## Branding and page content
 
-`yaml.d/branding.yml` holds `server.branding`, `server.seo`, and `web.ui`. Branding fields include the site title, tagline, description, logo, and favicon. SEO settings control canonical URLs, metadata, social cards, verification tags, sitemap limits, and feed titles and item counts.
+`server.d/branding.yml` holds `server.branding`, `server.seo`, and `web.ui`. Branding fields include the site title, tagline, description, logo, and favicon. SEO settings control canonical URLs, metadata, social cards, verification tags, sitemap limits, and feed titles and item counts.
 
 Operator-authored page content is optional and uses `server.branding.content`:
 
@@ -344,7 +334,7 @@ server:
 
 `header` and `footer` accept sanitized HTML only and appear on every server-rendered page, including preferences and error pages. `about`, `privacy`, and `terms` accept `md`, `html`, or `txt`; Markdown and HTML are sanitized before rendering. A localized `body` map selects the current language, then `default`; a plain string applies to every language. Each body is limited to 256 KiB. Operator content cannot link to `/server/contact`. About, privacy, and terms content extends the built-in page, except terms content replaces the built-in terms. The footer entry replaces only its branding block; the shared application footer remains.
 
-Privacy and consent settings live in `yaml.d/privacy.yml` under `server.privacy`. `data.sold` controls the privacy notice, consent wording, and CCPA opt-out controls. The same area holds data-sharing descriptions, retention text, cookie categories, consent-banner placement and labels, and manually declared third-party services. Essential cookies are always enabled. Consent messages and labels fall back to built-in translations when their configured values are empty or equal to the built-in English defaults.
+Privacy and consent settings live in `server.d/privacy.yml` under `server.privacy`. `data.sold` controls the privacy notice, consent wording, and CCPA opt-out controls. The same area holds data-sharing descriptions, retention text, cookie categories, consent-banner placement and labels, and manually declared third-party services. Essential cookies are always enabled. Consent messages and labels fall back to built-in translations when their configured values are empty or equal to the built-in English defaults.
 
 ```yaml
 server:
