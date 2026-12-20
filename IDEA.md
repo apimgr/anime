@@ -18,6 +18,17 @@ owner_token_legacy: anime_owner_token_4mxwkxfqGg
 
 ## Business logic
 
+### Homepage
+
+- Title: Discover anime quotes
+- Description: Browse a curated collection of anime quotes, search by quote, series, or character, and use the read-only API.
+- Actions: `quotes` links to `/quotes`; `api-docs` links to `/server/docs/swagger`.
+- Stats: `quotes` shows the actual number of embedded quotes.
+- Sections, in order:
+  - `explore`: feature cards `random` (random quotes, `/api/v1/random`), `collection` (browse and search, `/quotes`), and `api` (REST API documentation, `/server/docs/swagger`).
+  - `quick-start`: Quick Start commands `random` and `quotes` using curl.
+
+
 ### Product scope & non-goals
 
 **In scope:**
