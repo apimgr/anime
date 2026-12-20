@@ -966,5 +966,47 @@
     "initializing_service": "Inicializando el servicio Anime Quotes...",
     "runtime_quotes_loaded": "Citas de anime cargadas de {count}",
     "update_restart": "Actualización por etapas lista; Apagar para reiniciar con privilegios"
+  },
+  "homepage": {
+    "title": "Descubre citas de anime",
+    "description": "Explora una colección seleccionada de citas de anime, busca por cita, serie o personaje y usa la API de solo lectura.",
+    "actions": {
+      "quotes": {
+        "label": "Explorar citas"
+      },
+      "api-docs": {
+        "label": "Documentación de la API"
+      }
+    },
+    "stats": {
+      "quotes": {
+        "label": "Citas en la colección",
+        "value": "{count}"
+      }
+    },
+    "sections": {
+      "explore": {
+        "title": "Explora la colección",
+        "description": "Elige cómo descubrir y usar citas de anime.",
+        "items": {
+          "random": {
+            "label": "Cita aleatoria",
+            "description": "Obtén una cita aleatoria de la colección."
+          },
+          "collection": {
+            "label": "Explorar y buscar",
+            "description": "Explora citas y busca por texto, anime o personaje."
+          },
+          "api": {
+            "label": "API de solo lectura",
+            "description": "Usa la API pública para consultar citas."
+          }
+        }
+      },
+      "quick-start": {
+        "title": "Inicio rápido",
+        "description": "Prueba la API con comandos curl."
+      }
+    }
   }
 }

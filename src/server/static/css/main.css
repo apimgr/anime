@@ -398,6 +398,67 @@ a:hover {
   list-style: none;
 }
 
+.page-home > .container {
+  padding-block: var(--space-10);
+}
+
+.page-header--hero {
+  padding-block: var(--space-12);
+}
+
+.page-lead {
+  max-width: 70ch;
+  margin-inline: auto;
+  color: var(--color-muted);
+  font-size: var(--font-size-xl);
+  line-height: var(--line-height-relaxed);
+}
+
+.cluster {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-3);
+}
+
+.stats-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--space-4);
+}
+
+.stat {
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  text-align: center;
+}
+
+.stat-label {
+  color: var(--color-muted);
+}
+
+.stat-value {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-bold);
+}
+
+.hub-item {
+  min-width: 0;
+  list-style: none;
+}
+
+.hub-item .hub-link {
+  display: flex;
+  min-height: 100%;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.page-home .code-block {
+  overflow-x: auto;
+}
+
 .hub-link {
   display: grid;
   gap: var(--space-1);

@@ -55,7 +55,7 @@ func TestReadRetainedYAMLMapKeepsLastGoodFileUntilRemoval(t *testing.T) {
 
 func TestWatcherObservesConfigDropinAndAssets(t *testing.T) {
 	root := t.TempDir()
-	dropins := filepath.Join(root, "yaml.d")
+	dropins := filepath.Join(root, "server.d")
 	assets := filepath.Join(root, "assets", "brand")
 	if err := os.MkdirAll(dropins, 0700); err != nil {
 		t.Fatal(err)

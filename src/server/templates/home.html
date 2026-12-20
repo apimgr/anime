@@ -1,89 +1,39 @@
 {{define "home-content"}}
-<article class="container container-lg">
-<header class="page-header hero">
-    <h1 class="page-title">{{.BrandingTitle}}</h1>
-    <p>{{if .BrandingTagline}}{{.BrandingTagline}}{{else}}{{t .Lang "home.hero_description"}}{{end}}</p>
-    <div class="hero-actions">
-        <button id="get-quote-btn" class="btn btn-primary btn-lg" data-action="random-quote">{{t .Lang "home.get_random"}}</button>
-        <a href="/quotes" class="btn btn-secondary btn-lg">{{t .Lang "home.view_all"}}</a>
+<div class="container stack">
+  <header class="page-header page-header--hero text-center stack">
+    <h1 class="page-title">{{.Homepage.Title}}</h1>
+    <p class="page-lead">{{.Homepage.Description}}</p>
+    <div class="cluster">
+      {{range .Homepage.Actions}}
+      <a class="btn {{if .Primary}}btn-primary{{else}}btn-secondary{{end}} btn-lg" href="{{.URL}}">{{.Label}}</a>
+      {{end}}
     </div>
-</header>
-
-<!-- Quote Display -->
-<section class="section-card quote-container" aria-labelledby="home-quote-heading">
-    <h2 id="home-quote-heading">{{t .Lang "home.random_quotes"}}</h2>
-    <div class="quote-text" id="quote-text">
-        {{if .Quote}}
-            {{.Quote.Quote}}
-        {{else}}
-            {{t .Lang "home.quote_prompt"}}
-        {{end}}
-    </div>
-    <div class="quote-meta">
-        <div class="quote-character" id="quote-character">
-            {{if .Quote}}
-                {{.Quote.Character}}
-            {{else}}
-                ???
-            {{end}}
-        </div>
-        <div class="quote-anime" id="quote-anime">
-            {{if .Quote}}
-                {{.Quote.Anime}}
-            {{else}}
-                ???
-            {{end}}
-        </div>
-    </div>
-    {{if .Quote}}
-    <div class="quote-actions">
-        <button class="btn btn-secondary" data-action="copy-quote">{{t .Lang "home.copy_quote"}}</button>
-        <button class="btn btn-primary" data-action="random-quote">{{t .Lang "home.next_quote"}}</button>
-    </div>
+  </header>
+  {{if .Homepage.Stats}}
+  <dl class="stats-grid grid">
+    {{range .Homepage.Stats}}
+    <div class="stat"><dt class="stat-label">{{.Label}}</dt><dd class="stat-value">{{.Value}}</dd></div>
     {{end}}
-</section>
-
-<!-- Stats Section -->
-<section class="section-card" aria-labelledby="home-statistics-heading">
-    <h2 id="home-statistics-heading">{{t .Lang "home.statistics"}}</h2>
-    <dl class="hub-list">
-        <div><dt class="hub-title">{{t .Lang "home.total_quotes"}}</dt><dd class="hub-desc">{{.TotalQuotes}}</dd></div>
-        <div><dt class="hub-title">{{t .Lang "home.inspiration"}}</dt><dd class="hub-desc">∞</dd></div>
-        <div><dt class="hub-title">{{t .Lang "home.free_open"}}</dt><dd class="hub-desc">100%</dd></div>
-    </dl>
-</section>
-
-<!-- Features Section -->
-<section class="section-card" aria-labelledby="home-features-heading">
-    <h2 id="home-features-heading">{{t .Lang "home.features"}}</h2>
-    <ul class="hub-list">
-        <li><span class="hub-title">🎲 {{t .Lang "home.random_quotes"}}</span><p class="hub-desc">{{t .Lang "home.random_quotes_description"}}</p><code>GET /api/v1/random</code></li>
-        <li><span class="hub-title">📚 {{t .Lang "home.all_quotes"}}</span><p class="hub-desc">{{t .Lang "home.all_quotes_description"}}</p><code>GET /api/v1/quotes</code></li>
-        <li><span class="hub-title">❤️ {{t .Lang "home.health_check"}}</span><p class="hub-desc">{{t .Lang "home.health_check_description"}}</p><code>GET /api/v1/server/healthz</code></li>
-        <li><span class="hub-title">🔓 {{t .Lang "home.public_read_only"}}</span><p class="hub-desc">{{t .Lang "home.public_read_only_description"}}</p><span>{{t .Lang "home.open_source"}}</span></li>
+  </dl>
+  {{end}}
+  {{range .Homepage.Sections}}
+  <section class="section-card stack" id="homepage-section-{{.ID}}" aria-labelledby="homepage-section-title-{{.ID}}">
+    <h2 class="text-center" id="homepage-section-title-{{.ID}}">{{.Title}}</h2>
+    {{if .Description}}<p class="text-muted text-center">{{.Description}}</p>{{end}}
+    {{if .Items}}
+    {{$section := .}}
+    <ul class="hub-list grid">
+      {{range .Items}}
+      <li class="hub-item">
+        {{if .URL}}<a class="hub-link" id="homepage-item-{{$section.ID}}-{{.ID}}" href="{{.URL}}"><span class="hub-title">{{.Label}}</span><span class="hub-desc">{{.Description}}</span></a>{{else}}<div class="hub-link" id="homepage-item-{{$section.ID}}-{{.ID}}"><span class="hub-title">{{.Label}}</span><span class="hub-desc">{{.Description}}</span></div>{{end}}
+      </li>
+      {{end}}
     </ul>
-</section>
-
-<!-- API Usage Examples -->
-<section class="section-card" aria-labelledby="home-quick-start-heading">
-    <h2 id="home-quick-start-heading">{{t .Lang "home.quick_start"}}</h2>
-        <h3>{{t .Lang "home.api_examples"}}</h3>
-            <h4 class="quick-start-heading">{{t .Lang "home.example_random"}}</h4>
-            <pre><code>curl http://{{.ServerURL}}/api/v1/random</code></pre>
-
-            <h4 class="quick-start-heading">{{t .Lang "home.example_all"}}</h4>
-            <pre><code>curl http://{{.ServerURL}}/api/v1/quotes</code></pre>
-
-            <h4 class="quick-start-heading">{{t .Lang "home.example_health"}}</h4>
-            <pre><code>curl http://{{.ServerURL}}/api/v1/server/healthz</code></pre>
-
-            <h4 class="quick-start-heading">{{t .Lang "home.example_response"}}</h4>
-            <pre><code>{
-  "anime": "Naruto",
-  "character": "Naruto Uzumaki",
-  "quote": "I'm not gonna run away, I never go back on my word! That's my nindo: my ninja way!"
-}</code></pre>
-</section>
-
-</article>
+    {{end}}
+    {{range .Commands}}
+    <div class="code-block"><span class="code-lang">{{.Lang}}</span><pre><code>{{.Command}}</code></pre></div>
+    {{end}}
+  </section>
+  {{end}}
+</div>
 {{end}}

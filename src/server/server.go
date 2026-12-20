@@ -418,6 +418,7 @@ func (s *Server) setupRoutes() {
 
 	// API v1 routes (public read-only API) with API-specific rate limiting.
 	api := s.router.PathPrefix("/api/v1").Subrouter()
+	api.HandleFunc("/homepage", s.handleHomepageAPI).Methods(http.MethodGet)
 	api.HandleFunc("/random", s.handleRandomQuote).Methods("GET")
 	api.HandleFunc("/quotes", s.handleAllQuotes).Methods("GET")
 	api.HandleFunc("/cli/binaries/{file}", s.handleCLIBinary).Methods(http.MethodGet)

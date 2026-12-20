@@ -85,10 +85,95 @@ func TestHandleHome(t *testing.T) {
 	s := newTestServer(t)
 	req := httptest.NewRequest("GET", "/", nil)
 	rec := httptest.NewRecorder()
-	s.handleHome(rec, req)
+	s.router.ServeHTTP(rec, req)
 
 	if rec.Code != 200 {
 		t.Fatalf("expected 200, got %d, body: %s", rec.Code, rec.Body.String())
+	}
+	for _, required := range []string{`class="site-main page-home"`, `class="page-title">Discover anime quotes`, `homepage-section-explore`, `homepage-item-explore-random`, `class="code-lang">bash`, `curl ` + requestOrigin(req) + `/api/v1/random`} {
+		if !strings.Contains(rec.Body.String(), required) {
+			t.Errorf("homepage HTML is missing %q", required)
+		}
+	}
+}
+
+func TestHomepageAPIContract(t *testing.T) {
+	s := newTestServer(t)
+	req := httptest.NewRequest("GET", "/api/v1/homepage", nil)
+	req.Header.Set("Accept-Language", "es")
+	rec := httptest.NewRecorder()
+	s.router.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("expected 200, got %d, body: %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		OK   bool                   `json:"ok"`
+		Data map[string]interface{} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode homepage response: %v", err)
+	}
+	if !body.OK || len(body.Data) != 7 {
+		t.Fatalf("expected success envelope with exactly seven fields, got %#v", body)
+	}
+	if body.Data["title"] != "Descubre citas de anime" {
+		t.Errorf("homepage title did not use the request locale: %#v", body.Data["title"])
+	}
+	if _, exists := body.Data["badge"]; !exists {
+		t.Error("homepage response omitted the badge field")
+	}
+	if _, exists := body.Data["lead_component"]; !exists {
+		t.Error("homepage response omitted the lead_component field")
+	}
+}
+
+func TestHomepageURLValidation(t *testing.T) {
+	for _, test := range []struct {
+		value string
+		valid bool
+	}{
+		{value: "/quotes", valid: true},
+		{value: "https://quotes.example/guide", valid: true},
+		{value: "http://quotes.example/guide"},
+		{value: "//quotes.example/guide"},
+		{value: "/\\quotes.example/guide"},
+		{value: "javascript:alert(1)"},
+		{value: "https://user:password@quotes.example/guide"},
+	} {
+		_, err := validateHomepageURL(test.value)
+		if got := err == nil; got != test.valid {
+			t.Errorf("validateHomepageURL(%q) valid = %t, want %t", test.value, got, test.valid)
+		}
+	}
+}
+
+func TestHomepageBaseURLUsesRequestOriginAndConfiguredPath(t *testing.T) {
+	request := httptest.NewRequest("GET", "https://quotes.example/", nil)
+	if got, want := homepageBaseURL(request, "/anime/"), "https://quotes.example/anime"; got != want {
+		t.Fatalf("homepageBaseURL() = %q, want %q", got, want)
+	}
+	request.RemoteAddr = "127.0.0.1:1234"
+	request.Header.Set("X-Forwarded-Prefix", "/proxy")
+	request.Header.Set("X-Forwarded-Path", "/ignored")
+	if got, want := homepageBaseURL(request, "/anime/"), "https://quotes.example/proxy"; got != want {
+		t.Fatalf("trusted proxy homepageBaseURL() = %q, want %q", got, want)
+	}
+	request.RemoteAddr = "203.0.113.9:1234"
+	if got, want := homepageBaseURL(request, "/anime/"), "https://quotes.example/anime"; got != want {
+		t.Fatalf("untrusted proxy homepageBaseURL() = %q, want %q", got, want)
+	}
+}
+
+func TestBuildHomepagePrefixesInternalLinksAndCommands(t *testing.T) {
+	homepage, err := buildHomepage("en", 12, "https://quotes.example/anime")
+	if err != nil {
+		t.Fatalf("buildHomepage() error = %v", err)
+	}
+	if homepage.Actions[0].URL != "/anime/quotes" || *homepage.Sections[0].Items[0].URL != "/anime/api/v1/random" {
+		t.Fatalf("homepage internal links omitted the path prefix: %#v", homepage)
+	}
+	if got, want := homepage.Sections[1].Commands[0].Command, "curl https://quotes.example/anime/api/v1/random"; got != want {
+		t.Fatalf("Quick Start command = %q, want %q", got, want)
 	}
 }
 

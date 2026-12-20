@@ -66,6 +66,38 @@ func TestCreateIncrementalAndFindNewestFull(t *testing.T) {
 	}
 }
 
+func TestCreateIncludesServerDropins(t *testing.T) {
+	root := t.TempDir()
+	configDir := filepath.Join(root, "config")
+	dataDir := filepath.Join(root, "data")
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	dropinDir := filepath.Join(configDir, "server.d")
+	if err := os.MkdirAll(dropinDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), []byte("server: {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	dropinPath := filepath.Join(dropinDir, "10-runtime.yml")
+	if err := os.WriteFile(dropinPath, []byte("server:\n  mode: development\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	manifest, err := Create(CreateOptions{
+		ConfigDir:  configDir,
+		DataDir:    dataDir,
+		OutputPath: filepath.Join(root, "anime_backup_dropins.tar.gz"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Files["config/server.d/10-runtime.yml"] == "" {
+		t.Fatalf("server.d drop-in missing from backup manifest: %+v", manifest.Contents)
+	}
+}
+
 func TestCreateIncrementalRejectsInvalidBaseAndOptions(t *testing.T) {
 	if _, err := CreateIncremental(CreateOptions{}, ""); err == nil {
 		t.Fatal("missing output and base paths were accepted")

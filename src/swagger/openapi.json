@@ -1,6 +1,205 @@
 {
   "components": {
     "schemas": {
+      "Homepage": {
+        "properties": {
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/HomepageAction"
+            },
+            "type": "array"
+          },
+          "badge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HomepageBadge"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "lead_component": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/HomepageSection"
+            },
+            "type": "array"
+          },
+          "stats": {
+            "items": {
+              "$ref": "#/components/schemas/HomepageStat"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "description",
+          "badge",
+          "lead_component",
+          "actions",
+          "stats",
+          "sections"
+        ],
+        "type": "object"
+      },
+      "HomepageAction": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "primary": {
+            "type": "boolean"
+          },
+          "url": {
+            "format": "uri-reference",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "url",
+          "primary"
+        ],
+        "type": "object"
+      },
+      "HomepageBadge": {
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "info",
+              "warning",
+              "neutral"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "status"
+        ],
+        "type": "object"
+      },
+      "HomepageCommand": {
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "lang": {
+            "const": "bash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "lang",
+          "command"
+        ],
+        "type": "object"
+      },
+      "HomepageItem": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "url": {
+            "format": "uri-reference",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "url",
+          "description"
+        ],
+        "type": "object"
+      },
+      "HomepageSection": {
+        "properties": {
+          "commands": {
+            "items": {
+              "$ref": "#/components/schemas/HomepageCommand"
+            },
+            "type": "array"
+          },
+          "component": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HomepageItem"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "description"
+        ],
+        "type": "object"
+      },
+      "HomepageStat": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "value"
+        ],
+        "type": "object"
+      },
       "Quote": {
         "description": "A quote from the collection.",
         "properties": {
@@ -321,6 +520,36 @@
           }
         },
         "summary": "Download a locally provisioned CLI release artifact"
+      }
+    },
+    "/api/v1/homepage": {
+      "get": {
+        "operationId": "getHomepage",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Homepage"
+                    },
+                    "ok": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Localized homepage data in the JSON success envelope"
+          }
+        },
+        "summary": "Get localized homepage content"
       }
     },
     "/api/v1/quotes": {

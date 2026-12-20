@@ -23,7 +23,7 @@ type Watcher struct {
 	err     error
 }
 
-// Watch starts watching server.yml, yaml.d, secrets.yml, and assets under the
+// Watch starts watching server.yml, server.d, secrets.yml, and assets under the
 // configuration directory. Changes are coalesced before onChange is called.
 func Watch(configPath string, onChange func()) (*Watcher, error) {
 	if onChange == nil {
@@ -58,7 +58,7 @@ func (w *Watcher) Close() error {
 }
 
 func (w *Watcher) addChildDirectories(directory string) {
-	for _, name := range []string{"yaml.d", "assets"} {
+	for _, name := range []string{filepath.Base(configurationDropinDirectory(directory)), "assets"} {
 		path := filepath.Join(directory, name)
 		info, err := os.Stat(path)
 		if err == nil && info.IsDir() {
@@ -135,13 +135,15 @@ func configurationEvent(configPath string, event fsnotify.Event) bool {
 	name := filepath.Clean(event.Name)
 	root := filepath.Clean(filepath.Dir(configPath))
 	base := filepath.Base(name)
+	dropinDir := configurationDropinDirectory(root)
+	dropinName := filepath.Base(dropinDir)
 	if name == root {
-		return base == "yaml.d" || base == "assets" || base == filepath.Base(configPath) || base == "secrets.yml" || base == "secrets.yaml"
+		return base == dropinName || base == "assets" || base == filepath.Base(configPath) || base == "secrets.yml" || base == "secrets.yaml"
 	}
 	if filepath.Dir(name) == root {
-		return base == filepath.Base(configPath) || base == "secrets.yml" || base == "secrets.yaml" || base == "yaml.d" || base == "assets"
+		return base == filepath.Base(configPath) || base == "secrets.yml" || base == "secrets.yaml" || base == dropinName || base == "assets"
 	}
-	if filepath.Dir(name) == filepath.Join(root, "yaml.d") {
+	if filepath.Dir(name) == dropinDir {
 		if strings.HasPrefix(base, ".") || strings.HasSuffix(base, ".bak") || strings.HasSuffix(base, "~") || strings.HasSuffix(base, ".orig") {
 			return false
 		}

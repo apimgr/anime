@@ -966,5 +966,47 @@
     "initializing_service": "Initialisation du service Anime Quotes...",
     "runtime_quotes_loaded": "Citations d'anime {count} chargées",
     "update_restart": "Mise à jour échelonnée prête ; arrêt pour redémarrage privilégié"
+  },
+  "homepage": {
+    "title": "Découvrez des citations d’anime",
+    "description": "Explorez une collection de citations d’anime, recherchez par citation, série ou personnage et utilisez l’API en lecture seule.",
+    "actions": {
+      "quotes": {
+        "label": "Parcourir les citations"
+      },
+      "api-docs": {
+        "label": "Documentation de l’API"
+      }
+    },
+    "stats": {
+      "quotes": {
+        "label": "Citations dans la collection",
+        "value": "{count}"
+      }
+    },
+    "sections": {
+      "explore": {
+        "title": "Explorer la collection",
+        "description": "Choisissez comment découvrir et utiliser les citations d’anime.",
+        "items": {
+          "random": {
+            "label": "Citation aléatoire",
+            "description": "Obtenez une citation aléatoire de la collection."
+          },
+          "collection": {
+            "label": "Parcourir et rechercher",
+            "description": "Parcourez les citations et recherchez par texte, anime ou personnage."
+          },
+          "api": {
+            "label": "API en lecture seule",
+            "description": "Utilisez l’API publique pour consulter les citations."
+          }
+        }
+      },
+      "quick-start": {
+        "title": "Démarrage rapide",
+        "description": "Essayez l’API avec des commandes curl."
+      }
+    }
   }
 }

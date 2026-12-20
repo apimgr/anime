@@ -1,5 +1,4 @@
 # gitignore created on 10/26/26 at 08:57
-# Disable reminder in prompt
 ignoredirmessage
 
 # ignore .build_failed files
@@ -158,6 +157,7 @@ dist/
 out/
 binaries/
 releases/
+.ci-tmp/
 
 # Rust
 target/

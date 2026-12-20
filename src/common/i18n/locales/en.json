@@ -966,5 +966,47 @@
     "initializing_service": "Initializing Anime Quotes service...",
     "runtime_quotes_loaded": "Loaded {count} anime quotes",
     "update_restart": "Staged update ready; shutting down for privileged restart"
+  },
+  "homepage": {
+    "title": "Discover anime quotes",
+    "description": "Browse a curated collection of anime quotes, search by quote, series, or character, and use the read-only API.",
+    "actions": {
+      "quotes": {
+        "label": "Browse quotes"
+      },
+      "api-docs": {
+        "label": "API documentation"
+      }
+    },
+    "stats": {
+      "quotes": {
+        "label": "Quotes in the collection",
+        "value": "{count}"
+      }
+    },
+    "sections": {
+      "explore": {
+        "title": "Explore the collection",
+        "description": "Choose a way to discover and use anime quotes.",
+        "items": {
+          "random": {
+            "label": "Random quote",
+            "description": "Get a random quote from the curated collection."
+          },
+          "collection": {
+            "label": "Browse and search",
+            "description": "Browse quotes and search by quote, anime, or character."
+          },
+          "api": {
+            "label": "Read-only API",
+            "description": "Use the public API to retrieve quote data."
+          }
+        }
+      },
+      "quick-start": {
+        "title": "Quick Start",
+        "description": "Try the API with curl commands."
+      }
+    }
   }
 }

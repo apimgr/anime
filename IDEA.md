@@ -26,7 +26,7 @@ owner_token_legacy: anime_owner_token_4mxwkxfqGg
 - Stats: `quotes` shows the actual number of embedded quotes.
 - Sections, in order:
   - `explore`: feature cards `random` (random quotes, `/api/v1/random`), `collection` (browse and search, `/quotes`), and `api` (REST API documentation, `/server/docs/swagger`).
-  - `quick-start`: Quick Start commands `random` and `quotes` using curl.
+  - `quick-start`: Quick Start commands `random` and `quotes` using curl with the current server URL.
 
 
 ### Product scope & non-goals

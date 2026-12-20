@@ -647,7 +647,7 @@ func isConfigEntry(parts []string) bool {
 		return false
 	}
 	switch parts[0] {
-	case "server.yml", "yaml.d", "secrets.yml", "assets", "template", "ssl", "security":
+	case "server.yml", "server.d", "yaml.d", "secrets.yml", "assets", "template", "ssl", "security":
 		return true
 	default:
 		return false

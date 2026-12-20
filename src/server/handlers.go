@@ -239,34 +239,34 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	respondJSON(w, http.StatusOK, stats)
 }
 
-// handleHome renders the homepage with a random quote
+// handleHome renders the localized homepage contract.
 func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
-	quote, hasQuote := s.animeService.GetRandomQuoteRecord()
-	var displayedQuote interface{}
-	if hasQuote {
-		displayedQuote = quote
-	}
-	if wantsJSON(r) {
-		respondJSON(w, http.StatusOK, map[string]interface{}{
-			"quote": displayedQuote, "total_quotes": s.animeService.GetTotalQuotes(),
-		})
+	homepage, err := buildHomepage(s.resolvedLanguage(r), s.animeService.GetTotalQuotes(), homepageBaseURL(r, s.cfg.Server.BaseURL))
+	if err != nil {
+		http.Error(w, "homepage unavailable", http.StatusInternalServerError)
 		return
 	}
 	data := map[string]interface{}{
-		"Title":           "Home",
+		"Title":           homepage.Title,
 		"ContentTemplate": "home-content",
-		"Description":     "Browse and search a public collection of anime quotes, or use the read-only API.",
+		"Description":     homepage.Description,
 		"Page":            "home",
-		"Quote":           displayedQuote,
-		"TotalQuotes":     s.animeService.GetTotalQuotes(),
-		"ServerURL":       s.getServerURL(r),
-		"Theme":           s.cfg.WebUI.Theme,
+		"Homepage":        homepage,
 		"Version":         Version,
 	}
 
 	if err := s.renderPage(w, r, data); err != nil {
 		log.Printf("Error rendering template: %v", err)
 	}
+}
+
+func (s *Server) handleHomepageAPI(w http.ResponseWriter, r *http.Request) {
+	homepage, err := buildHomepage(s.resolvedLanguage(r), s.animeService.GetTotalQuotes(), homepageBaseURL(r, s.cfg.Server.BaseURL))
+	if err != nil {
+		http.Error(w, "homepage unavailable", http.StatusInternalServerError)
+		return
+	}
+	respondJSON(w, http.StatusOK, homepage)
 }
 
 // Text format handlers (.txt extension)

@@ -56,15 +56,6 @@ func ParseBool(value string, defaultValue bool) (bool, error) {
 	return false, fmt.Errorf("invalid boolean value: %q", value)
 }
 
-// MustParseBool parses a configuration boolean and panics when the value is invalid.
-func MustParseBool(value string, defaultValue bool) bool {
-	parsed, err := ParseBool(value, defaultValue)
-	if err != nil {
-		panic(err)
-	}
-	return parsed
-}
-
 // IsTruthy reports whether value is one of the accepted truthy values.
 func IsTruthy(value string) bool {
 	return truthyValues[strings.ToLower(strings.TrimSpace(value))]

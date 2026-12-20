@@ -117,7 +117,8 @@ func GetCurrentAppMode() AppMode {
 
 // IsAppModeDev reports whether the selected runtime mode is development.
 func IsAppModeDev() bool {
-	return GetCurrentAppMode() == AppModeDevelopment
+	appMode := GetCurrentAppMode()
+	return appMode == AppModeDevelopment || appMode == AppModeDebug
 }
 
 // IsAppModeProd reports whether the selected runtime mode is production.

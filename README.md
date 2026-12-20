@@ -13,6 +13,7 @@ Anime Quotes is a full-stack Go application serving anime quotes from a curated,
 
 - Random quote retrieval, full collection browsing, and search by quote text, anime, or character
 - REST API with OpenAPI documentation and a read-only GraphQL API with browser explorer
+- Localized homepage with collection statistics, discovery links, and runnable Quick Start commands
 - Companion `anime-cli` for random, list, search, and server health operations
 - Server-rendered, responsive web interface, preferences, consent controls, and PWA support
 - Anonymous owner-token management for MCP access and separate linked tokens per client
@@ -75,6 +76,7 @@ Public quote reads are anonymous. MCP and token-management routes require an own
 | GET | `/api/v1/random` | Return one random quote |
 | GET | `/api/v1/quotes` | List or search quotes with optional `q`, `anime`, and `character` filters |
 | GET | `/api/v1/stats` | Runtime and collection statistics |
+| GET | `/api/v1/homepage` | Localized homepage data rendered by `/` |
 | GET | `/api/v1/server/{about,help,privacy,terms,dpo}` | Informational content and privacy contact |
 | GET | `/api/v1/server/contact` | Contact/reporting page data |
 | POST | `/api/v1/server/reports/{name}` | Rate-limited browser CSP, NEL, and Reporting API intake; returns 204 without echoing report data |

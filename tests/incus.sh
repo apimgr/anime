@@ -427,7 +427,7 @@ check "provider is none" test "$(overlay i2p provider)" = "none"
 check "checks.i2p is omitted" test "$(healthz | jq '(.checks | has("i2p"))')" = "false"
 check_not "managed i2pd process stopped after provider disable" i2pd_instance_running
 mv "${I2PD_BIN}.hidden" "$I2PD_BIN"
-rm -f "${CONF_ROOT}/yaml.d/50-i2p.yml"
+rm -f "${CONF_ROOT}/server.d/50-i2p.yml"
 ${PROJECT_NAME} --service restart
 wait_for 60 healthz_up
 

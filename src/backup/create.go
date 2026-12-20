@@ -405,6 +405,10 @@ func checksumFiles(files map[string][]byte) string {
 
 func collectFiles(configDir, dataDir string, includeData, includeSSL bool) (map[string][]byte, error) {
 	files := make(map[string][]byte)
+	dropinDir := ""
+	if configDir != "" {
+		dropinDir = filepath.Base(config.DropinDirectory(configDir))
+	}
 	databaseSnapshot, hasDatabase, err := snapshotSQLite(dataDir)
 	if err != nil {
 		return nil, err
@@ -433,7 +437,7 @@ func collectFiles(configDir, dataDir string, includeData, includeSSL bool) (map[
 			}
 			name := filepath.ToSlash(filepath.Join(root.prefix, rel))
 			if root.prefix == "config" {
-				allowed := name == "config/server.yml" || name == "config/secrets.yml" || strings.HasPrefix(name, "config/yaml.d/") || strings.HasPrefix(name, "config/assets/") || strings.HasPrefix(name, "config/template/")
+				allowed := name == "config/server.yml" || name == "config/secrets.yml" || strings.HasPrefix(name, "config/"+dropinDir+"/") || strings.HasPrefix(name, "config/assets/") || strings.HasPrefix(name, "config/template/")
 				if includeSSL && strings.HasPrefix(name, "config/ssl/") {
 					allowed = true
 				}
@@ -487,6 +491,10 @@ func collectFiles(configDir, dataDir string, includeData, includeSSL bool) (map[
 
 func sourceModTimes(configDir, dataDir string, includeData, includeSSL bool) (map[string]time.Time, error) {
 	result := make(map[string]time.Time)
+	dropinDir := ""
+	if configDir != "" {
+		dropinDir = filepath.Base(config.DropinDirectory(configDir))
+	}
 	for _, root := range []struct{ prefix, path string }{{"config", configDir}, {"data", dataDir}} {
 		if root.path == "" {
 			continue
@@ -514,7 +522,7 @@ func sourceModTimes(configDir, dataDir string, includeData, includeSSL bool) (ma
 				return nil
 			}
 			if root.prefix == "config" {
-				allowed := name == "config/server.yml" || name == "config/secrets.yml" || strings.HasPrefix(name, "config/yaml.d/") || strings.HasPrefix(name, "config/assets/") || strings.HasPrefix(name, "config/template/")
+				allowed := name == "config/server.yml" || name == "config/secrets.yml" || strings.HasPrefix(name, "config/"+dropinDir+"/") || strings.HasPrefix(name, "config/assets/") || strings.HasPrefix(name, "config/template/")
 				if includeSSL && strings.HasPrefix(name, "config/ssl/") {
 					allowed = true
 				}

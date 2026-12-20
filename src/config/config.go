@@ -858,9 +858,6 @@ func LoadFile(path string) (*Config, error) {
 		if err := saveConfig(cfg, path); err != nil {
 			return nil, fmt.Errorf("failed to create default config: %w", err)
 		}
-		if err := migrateAreaFiles(path); err != nil {
-			log.Printf("configuration area migration skipped: %v", err)
-		}
 		applyEnvironmentOverrides(cfg)
 		if err := validateServerConfig(cfg); err != nil {
 			return nil, err
@@ -879,9 +876,6 @@ func LoadFile(path string) (*Config, error) {
 	}
 	if err := loadOrCreateSecrets(path, cfg); err != nil {
 		return nil, err
-	}
-	if err := migrateAreaFiles(path); err != nil {
-		log.Printf("configuration area migration skipped: %v", err)
 	}
 	applyEnvironmentOverrides(cfg)
 	if err := validateServerConfig(cfg); err != nil {
@@ -1546,7 +1540,7 @@ func generateConfigYAML(cfg *Config) string {
 	if cacheURLHasCredential(cacheURL) {
 		cacheURL = ""
 	}
-	generated := fmt.Sprintf(`# This node only: listen, identity, database, cache, ssl. The rest is in yaml.d/ and credentials are in secrets.yml.
+	generated := fmt.Sprintf(`# Base configuration. Files in server.d/ override it, credentials are in secrets.yml; see docs/configuration.md.
 
 server:
   port: "%s"

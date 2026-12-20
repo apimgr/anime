@@ -424,7 +424,7 @@ func loadOrCreateSecrets(configPath string, cfg *Config) error {
 	if err := removeSecretsFromMainConfig(configPath); err != nil {
 		return err
 	}
-	if err := removeSecretsFromDropins(filepath.Join(filepath.Dir(configPath), "yaml.d")); err != nil {
+	if err := removeSecretsFromDropins(configurationDropinDirectory(filepath.Dir(configPath))); err != nil {
 		return err
 	}
 	cfg.Server.Security.EncryptionKey = secret

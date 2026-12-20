@@ -21,7 +21,7 @@ RELDIR := releases
 PLATFORMS ?= linux/amd64,linux/arm64,darwin/amd64,darwin/arm64,windows/amd64,windows/arm64,freebsd/amd64,freebsd/arm64
 GO_CACHE ?= $(HOME)/go/pkg/mod
 GO_BUILD ?= $(HOME)/.cache/go-build/$(PROJECT_NAME)
-DOCKER_MEM ?= 4g
+DOCKER_MEM ?= 8g
 DOCKER_CPUS ?= 2
 DOCKER_TIMEOUT ?= 3600
 REGISTRY ?= ghcr.io/$(PROJECT_ORG)/$(PROJECT_NAME)
@@ -84,7 +84,7 @@ test:
 		set -e; mkdir -p "$${TMPDIR:-/tmp}/$(PROJECT_ORG)"; \
 		covdir=$$(mktemp -d "$${TMPDIR:-/tmp}/$(PROJECT_ORG)/$(INTERNAL_NAME)-XXXXXX"); \
 		trap "rm -rf $$covdir" EXIT; export TMPDIR="$$covdir"; \
-		go mod download && go generate ./src/swagger ./src/graphql && go vet ./... && staticcheck ./... && govulncheck ./... && \
+		go mod download && go generate ./src/swagger ./src/graphql && go vet ./... && staticcheck ./... && GOMEMLIMIT=4GiB govulncheck ./... && \
 		if ls tests/*.sh >/dev/null 2>&1; then shellcheck tests/*.sh && shfmt -d -i 2 -ci tests/*.sh; fi && \
 		mkdir -p "$$covdir/data" && TMPDIR="$$covdir" go test -timeout 30m -cover ./... -args -test.gocoverdir="$$covdir/data" && \
 		go tool covdata textfmt -i="$$covdir/data" -o="$$covdir/coverage.out" && \

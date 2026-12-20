@@ -108,8 +108,8 @@ func TestAppModeBehavior(t *testing.T) {
 	if err := SetAppMode("debug"); err != nil {
 		t.Fatal(err)
 	}
-	if !IsAppModeDebug() || !ShouldShowDebugEndpoints() {
-		t.Fatal("debug mode did not select debug mode and enable diagnostics")
+	if !IsAppModeDebug() || !IsAppModeDev() || !ShouldShowDebugEndpoints() {
+		t.Fatal("debug mode did not select development behavior and enable diagnostics")
 	}
 }
 

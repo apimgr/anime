@@ -584,7 +584,7 @@ func TestLoadMergesOrderedYAMLDropins(t *testing.T) {
 	if err := os.WriteFile(path, []byte("server:\n  mode: production\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	dropDir := filepath.Join(dir, "yaml.d")
+	dropDir := filepath.Join(dir, "server.d")
 	if err := os.MkdirAll(dropDir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -605,49 +605,45 @@ func TestLoadMergesOrderedYAMLDropins(t *testing.T) {
 	}
 }
 
-func TestMigrateAreaSectionsAndKeepExistingDropinValues(t *testing.T) {
+func TestConfigurationDropinDirectoryMigratesLegacyDirectory(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "server.yml")
-	if err := os.WriteFile(path, []byte("server:\n  metrics:\n    enabled: true\n  i18n:\n    default_language: fr\n    available_languages: [en, es, fr, de, it, ar]\n  mode: production\n"), 0600); err != nil {
+	legacyDir := filepath.Join(dir, "yaml.d")
+	if err := os.MkdirAll(legacyDir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	dropDir := filepath.Join(dir, "yaml.d")
-	if err := os.MkdirAll(dropDir, 0700); err != nil {
+	legacyFile := filepath.Join(legacyDir, "10-settings.yml")
+	if err := os.WriteFile(legacyFile, []byte("server:\n  mode: development\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	areaPath := filepath.Join(dropDir, "metrics.yml")
-	if err := os.WriteFile(areaPath, []byte("server:\n  metrics:\n    endpoint: /custom-metrics\n"), 0600); err != nil {
-		t.Fatal(err)
+
+	got := configurationDropinDirectory(dir)
+	want := filepath.Join(dir, "server.d")
+	if got != want {
+		t.Fatalf("configurationDropinDirectory() = %q, want %q", got, want)
 	}
-	if err := migrateAreaFiles(path); err != nil {
-		t.Fatalf("migrateAreaFiles returned error: %v", err)
+	if _, err := os.Stat(legacyDir); !os.IsNotExist(err) {
+		t.Fatalf("legacy directory still exists after migration: %v", err)
 	}
-	root, err := readYAMLMap(path)
-	if err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(filepath.Join(want, "10-settings.yml")); err != nil {
+		t.Fatalf("drop-in was not preserved during migration: %v", err)
 	}
-	server := root["server"].(map[string]interface{})
-	if _, exists := server["metrics"]; exists {
-		t.Fatal("metrics section remained in server.yml")
+}
+
+func TestConfigurationDropinDirectoryPrefersCurrentDirectory(t *testing.T) {
+	dir := t.TempDir()
+	currentDir := filepath.Join(dir, "server.d")
+	legacyDir := filepath.Join(dir, "yaml.d")
+	for _, path := range []string{currentDir, legacyDir} {
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
 	}
-	area, err := readYAMLMap(areaPath)
-	if err != nil {
-		t.Fatal(err)
+
+	if got := configurationDropinDirectory(dir); got != currentDir {
+		t.Fatalf("configurationDropinDirectory() = %q, want %q", got, currentDir)
 	}
-	metrics := area["server"].(map[string]interface{})["metrics"].(map[string]interface{})
-	if metrics["enabled"] != true || metrics["endpoint"] != "/custom-metrics" {
-		t.Fatalf("merged area metrics=%v", metrics)
-	}
-	webConfig, err := readYAMLMap(filepath.Join(dropDir, "web.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	i18nValues := webConfig["server"].(map[string]interface{})["i18n"].(map[string]interface{})
-	if i18nValues["default_language"] != "fr" || len(i18nValues["available_languages"].([]interface{})) != 6 {
-		t.Fatalf("migrated i18n values=%v", i18nValues)
-	}
-	if _, err := os.Stat(path + ".bak"); err != nil {
-		t.Fatalf("expected pre-migration backup: %v", err)
+	if _, err := os.Stat(legacyDir); err != nil {
+		t.Fatalf("legacy directory was changed despite current directory existing: %v", err)
 	}
 }
 
@@ -664,6 +660,9 @@ func TestGeneratedOperatorTokenIsStoredOnlyInSecrets(t *testing.T) {
 	mainConfig, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(mainConfig), "# Base configuration. Files in server.d/ override it, credentials are in secrets.yml; see docs/configuration.md.\n") {
+		t.Fatal("generated server.yml has an unexpected header comment")
 	}
 	secrets, err := os.ReadFile(filepath.Join(dir, "secrets.yml"))
 	if err != nil {
@@ -687,7 +686,7 @@ func TestEarlyServerSettingsIncludesDaemonizeAndPIDFileDropins(t *testing.T) {
 	if err := os.WriteFile(configPath, []byte("server:\n  port: 8080\n  address: 127.0.0.1\n  daemonize: false\n  pidfile: false\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	dropinDir := filepath.Join(dir, "yaml.d")
+	dropinDir := filepath.Join(dir, "server.d")
 	if err := os.MkdirAll(dropinDir, 0700); err != nil {
 		t.Fatal(err)
 	}

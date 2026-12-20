@@ -15,6 +15,44 @@ import (
 
 var lastGoodFileMu sync.Mutex
 var lastGoodFiles = make(map[string]map[string]interface{})
+var dropinWarningOnce sync.Map
+
+// DropinDirectory selects the server.d directory and migrates the legacy yaml.d layout when possible.
+func DropinDirectory(configDir string) string {
+	return configurationDropinDirectory(configDir)
+}
+
+func configurationDropinDirectory(configDir string) string {
+	current := filepath.Join(configDir, "server.d")
+	legacy := filepath.Join(configDir, "yaml.d")
+	if _, err := os.Lstat(current); err == nil {
+		if _, legacyErr := os.Lstat(legacy); legacyErr == nil {
+			warnDropinDirectoryOnce(legacy, "legacy configuration directory ignored because server.d exists: %s")
+		}
+		return current
+	} else if !os.IsNotExist(err) {
+		return current
+	}
+	if _, err := os.Lstat(legacy); err != nil {
+		if !os.IsNotExist(err) {
+			warnDropinDirectoryOnce(legacy, "legacy configuration directory could not be inspected; using it as server.d: %s")
+			return legacy
+		}
+		return current
+	}
+	if err := os.Rename(legacy, current); err == nil {
+		return current
+	}
+	warnDropinDirectoryOnce(legacy, "legacy configuration directory could not be renamed; reading it as server.d: %s")
+	return legacy
+}
+
+func warnDropinDirectoryOnce(path, message string) {
+	key := filepath.Clean(path) + message
+	if _, loaded := dropinWarningOnce.LoadOrStore(key, struct{}{}); !loaded {
+		log.Printf(message, path)
+	}
+}
 
 func loadMergedValues(mainPath string) map[string]interface{} {
 	merged := make(map[string]interface{})
@@ -25,7 +63,7 @@ func loadMergedValues(mainPath string) map[string]interface{} {
 		mergeConfigMaps(merged, values)
 	}
 
-	dir := filepath.Join(filepath.Dir(mainPath), "yaml.d")
+	dir := configurationDropinDirectory(filepath.Dir(mainPath))
 	if info, statErr := os.Stat(dir); statErr == nil && info.IsDir() {
 		if chmodErr := os.Chmod(dir, 0700); chmodErr != nil {
 			log.Printf("configuration drop-in directory permission warning: %s: %v", filepath.Base(dir), chmodErr)
@@ -178,7 +216,7 @@ func cloneConfigMap(input map[string]interface{}) map[string]interface{} {
 }
 
 // EarlyServerSettings reads only the pre-privilege-drop settings and does
-// not read secrets.yml, mutate permissions, validate, or rewrite configuration.
+// not read secrets.yml, change permissions, validate, or rewrite configuration.
 func EarlyServerSettings(mainPath string) (port, address string, daemonize, pidfile bool, err error) {
 	merged := make(map[string]interface{})
 	if values, readErr := readYAMLMap(mainPath); readErr == nil {
@@ -186,7 +224,7 @@ func EarlyServerSettings(mainPath string) (port, address string, daemonize, pidf
 	} else if !os.IsNotExist(readErr) {
 		err = fmt.Errorf("read early server settings: %w", readErr)
 	}
-	dir := filepath.Join(filepath.Dir(mainPath), "yaml.d")
+	dir := configurationDropinDirectory(filepath.Dir(mainPath))
 	entries, readErr := os.ReadDir(dir)
 	if readErr != nil && !os.IsNotExist(readErr) && err == nil {
 		err = fmt.Errorf("read early configuration drop-ins: %w", readErr)

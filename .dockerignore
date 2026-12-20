@@ -26,6 +26,7 @@ volumes/
 # Build output (container builds from source)
 binaries/
 releases/
+.ci-tmp/
 
 # Tests (not needed in production image)
 tests/
@@ -33,6 +34,7 @@ tests/
 # Documentation (not needed in container)
 docs/
 *.md
+!README.md
 
 # Build files (not needed - build happens inside Docker)
 Makefile
