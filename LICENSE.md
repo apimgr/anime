@@ -68,12 +68,13 @@ This software includes the following third-party libraries:
 | github.com/tursodatabase/libsql-client-go | v0.0.0-20260528064733-9d5d30a29a60 | MIT | 2023 libSQL |
 | github.com/xo/terminfo | v0.0.0-20220910002029-abceb7e1c41e | MIT | 2016 Anmol Sethi |
 | github.com/yuin/goldmark | v1.8.6 | MIT | 2019 Yusuke Inuzuka |
-| golang.org/x/crypto | v0.51.0 | BSD-3-Clause | 2009 The Go Authors |
+| golang.org/x/crypto | v0.60.0 | BSD-3-Clause | 2009 The Go Authors |
 | golang.org/x/exp | v0.0.0-20240325151524-a685a6edb6d8 | BSD-3-Clause | 2009 The Go Authors |
-| golang.org/x/net | v0.55.0 | BSD-3-Clause | 2009 The Go Authors |
-| golang.org/x/sys | v0.49.0 | BSD-3-Clause | 2009 The Go Authors |
-| golang.org/x/term | v0.46.0 | BSD-3-Clause | 2009 The Go Authors |
-| golang.org/x/text | v0.39.0 | BSD-3-Clause | 2009 The Go Authors |
+| golang.org/x/net | v0.64.0 | BSD-3-Clause | 2009 The Go Authors |
+| golang.org/x/sync | v0.25.0 | BSD-3-Clause | 2009 The Go Authors |
+| golang.org/x/sys | v0.50.0 | BSD-3-Clause | 2009 The Go Authors |
+| golang.org/x/term | v0.48.0 | BSD-3-Clause | 2009 The Go Authors |
+| golang.org/x/text | v0.44.0 | BSD-3-Clause | 2009 The Go Authors |
 | gopkg.in/yaml.v3 | v3.0.1 | MIT | The Go-YAML Authors |
 | modernc.org/libc | v1.79.0 | MIT | 2017 The Libc Authors |
 | modernc.org/mathutil | v1.7.1 | BSD-3-Clause | 2014 The mathutil Authors |
