@@ -105,21 +105,27 @@ server:
 
 ## GeoIP country policy
 
-GeoIP is a fail-open request risk signal. The server downloads the ASN, country,
-and IPv4/IPv6 city MMDB files from `sapics/ip-location-db` into
-`{data_dir}/security/geoip` and verifies each upstream SHA-256 checksum before
-replacing a database. Private and internal addresses are not looked up. Missing
-data never blocks requests; country policies are only applied when the lookup
-returns a country code. `allow_countries` takes precedence over
+GeoIP is always active and is a fail-open request risk signal. The server downloads
+`origin-asn.mmdb`, `user-country.mmdb`, and the IPv4/IPv6 DB-IP city MMDB files
+from `sapics/ip-location-db` into `{data_dir}/security/geoip`. It validates each
+database's MMDB metadata and a public-address lookup; upstream checksum sidecars
+are not used. Each database has its own `.last_updated` marker and is reported
+degraded when missing or older than 21 days. Private and internal addresses are
+not looked up. Missing data never blocks requests; country policies are only
+applied when the lookup returns a country code. `allow_countries` takes precedence over
 `deny_countries`, and `server.security.allowlist` bypasses the country decision.
+`unknown_behavior` and `tor_behavior` independently allow or block those request
+classes and default to `allow`; failed or unavailable database lookups always
+fail open. Tor is detected only by the active hidden-service hostname.
 Presets are operator-authored reusable lists and are never enforced by name.
 
 ```yaml
 server:
   geoip:
-    enabled: true
     deny_countries: []
     allow_countries: []
+    unknown_behavior: allow
+    tor_behavior: allow
     presets: {}
 ```
 
@@ -213,11 +219,11 @@ The following list covers the server configuration fields. File locations are ex
 | `server.tokens` | `max_linked`, `cookie_max_age`, and `idle_purge_days` cap linked tokens, set the owner-cookie lifetime, and configure idle-owner cleanup. |
 | `server.security` | `encryption_key` and `encryption_key_version` protect encrypted report data and key rotation. `reports.retention_days` controls closed security-report retention. Put the encryption key in `secrets.yml`. |
 | `server.security.allowlist` | IP addresses and CIDR ranges that bypass the GeoIP country decision. |
-| `server.geoip` | `enabled`, `deny_countries`, `allow_countries`, and named `presets` configure the fail-open country risk signal. Empty country lists allow all countries. `allow_countries` takes precedence when both lists are set. |
+| `server.geoip` | `deny_countries`, `allow_countries`, `unknown_behavior`, `tor_behavior`, and named `presets` configure the always-active fail-open country risk signal. Empty country lists allow all countries. Unknown-location and Tor requests default to allowed; `allow_countries` takes precedence when both lists are set. |
 | `server.metrics` | `enabled`, `root.enabled`, `auth.allow_unauthenticated`, `include_system`, `include_runtime`, and `loki.max_entries/max_age` configure internal metrics. The `prometheus`, `grafana`, and `loki` bearer tokens are generated and stored in `secrets.yml`. |
 | `server.scheduler` | `timezone`, `catch_up_window`, and `tasks.<name>.schedule/enabled/retry_on_fail/retry_delay` configure the in-process scheduler. |
 | `server.maintenance.cleanup` | `disk_threshold` controls when disk-pressure cleanup begins; the default is 90 percent used. |
-| `server.tor` | Tor binary and hidden-service resource, bootstrap, network, and bandwidth settings. Tor starts automatically when a Tor binary is available; there is no enable toggle. |
+| `server.tor` | Tor binary and hidden-service resource, bootstrap, network, and bandwidth settings. `expose` defaults to `false` and gates public onion-address publication. Tor starts automatically when a Tor binary is available; there is no enable toggle. |
 | `server.i2p` | I2P provider and eepsite settings. I2P is opt-in outside containers and defaults on in a container. `I2P_ENABLED` and `--i2p` override the configured setting; `--i2p=false` disables it. |
 | `server.ssl.letsencrypt` | `enabled`, `email`, `challenge`, `staging`, `dns_provider`, and `dns_credentials` configure certificate issuance. DNS provider credentials belong in `secrets.yml`; staging uses the certificate authority's staging service. |
 | `server.pages.contact` | `enabled`, `captcha`, `captcha_site_key`, `captcha_secret_key`, and `success_message` control the public report form and CAPTCHA. `antispam.honeypot`, `min_fill_seconds`, `max_age_seconds`, `per_ip`, `per_email`, `global`, `window`, `max_links`, `reject_markup`, `blocked_words`, `blocked_email_domains`, `strikes`, `ban_hours`, `review_min_seconds`, `review_max_seconds`, and `duplicate_window_hours` control validation and abuse limits. Put the CAPTCHA secret in `secrets.yml`. |
@@ -252,8 +258,8 @@ in `server.db`. Calendar schedules use the IANA timezone configured by
 can inspect and manage persisted tasks with
 `--maintenance scheduler list|show|run|enable|disable|history`.
 
-Built-in tasks include SSL renewal, GeoIP and security-dataset refresh, keyserver
-retry, token and security cleanup, log rotation, daily and optional hourly
+Built-in tasks include the 30-second cached core health probe, SSL renewal,
+GeoIP and security-dataset refresh, keyserver retry, token and security cleanup, log rotation, daily and optional hourly
 backups, disk checks, health checks, and daily update checks. Tor and I2P health
 tasks are registered only when their overlay is active. Task configuration and
 run history persist in SQLite; `run` queues execution for the live scheduler or
@@ -299,9 +305,12 @@ The server owns separate loopback HTTP listeners for Tor and I2P. Tor starts
 when its binary is available and otherwise remains disabled. I2P uses a
 dedicated `i2pd` process when installed, or a loopback SAM bridge when enabled.
 The Tor listener consumes PROXY protocol; the I2P listener is plain HTTP. Their
-health and published addresses are shown on `/server/healthz` and the server
-status page. Configure I2P at `server.i2p`; Tor and I2P data/config paths are
-derived from the application directories.
+health is shown on `/server/healthz`. Tor and I2P hostnames are published only
+when `server.tor.expose` and `server.i2p.expose` are enabled respectively;
+both default to false. Each switch controls autodiscovery, health, the shared
+footer, and help content. Tor exposure also controls the clearnet
+`Onion-Location` header. Configure I2P at `server.i2p`; Tor and I2P data/config
+paths are derived from the application directories.
 
 ## Branding and page content
 

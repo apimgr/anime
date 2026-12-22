@@ -81,6 +81,8 @@ This software includes the following third-party libraries:
 | modernc.org/memory | v1.12.1 | BSD-3-Clause | 2017 The Memory Authors |
 | modernc.org/sqlite | v1.61.1 | BSD-3-Clause | 2017 The Sqlite Authors |
 
+GeoIP city data attribution: <a href="https://db-ip.com/">IP Geolocation by DB-IP</a>
+
 BSD-3-Clause: neither the names of the copyright holders nor the names of their contributors may be used to endorse or promote products derived from this software without specific prior written permission.
 
 Full license texts: https://spdx.org/licenses/
