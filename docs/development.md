@@ -25,7 +25,7 @@ make build     # debug server and CLI binaries for all supported platforms
 make test      # quality gates, tests, 60% coverage gate, and basic binary checks
 make release   # production binaries, source archive, and checksums; never publishes
 make docker    # host-platform image build and image contract check; never pushes
-make clean     # remove binaries/ and releases/
+make clean     # remove project-scoped temporary build outputs
 ```
 
 Builds and tests run in the `casjaysdev/go:latest` container. Runtime, test, coverage, and browser artifacts belong in project-scoped OS temporary directories. Do not use production or development Compose files for automated testing. CI uses explicit Go commands in the maintained toolchain container and does not call Makefile targets. CI definitions are maintained for GitHub Actions, Gitea Actions, Forgejo Actions, GitLab CI, and Jenkins; the GitHub workflows run for this repository's GitHub remote. Release and beta publishing are performed by CI after their documented triggers; local Makefile targets never tag or publish.
@@ -67,11 +67,12 @@ PROJECT_NAME=${PROJECT_NAME%.git}
 PROJECT_ORG=$(printf '%s\n' "$PROJECT_REMOTE" | sed -E 's|.*/([^/]+)/[^/]+(\.git)?$|\1|')
 INTERNAL_NAME=$(sed -n 's/^internal_name:[[:space:]]*//p' IDEA.md | head -n1)
 INTERNAL_NAME=${INTERNAL_NAME:-$PROJECT_NAME}
-mkdir -p "${TMPDIR:-/tmp}/$PROJECT_ORG"
-DOCS_TMP=$(mktemp -d "${TMPDIR:-/tmp}/$PROJECT_ORG/$INTERNAL_NAME-XXXXXXXX")
+PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/$PROJECT_ORG/$INTERNAL_NAME"
+mkdir -p "$PROJECT_TMP_DIR/runs"
+DOCS_TMP=$(mktemp -d "$PROJECT_TMP_DIR/runs/$INTERNAL_NAME-docs-XXXXXXXX")
 mkdir -p "$DOCS_TMP/site"
 DOCS_NAME="$PROJECT_NAME-$(od -An -N4 -tx1 /dev/urandom | tr -d ' ')"
-trap 'rm -rf "$DOCS_TMP"' EXIT
+trap 'rm -r -- "$DOCS_TMP"' EXIT
 timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --name "$DOCS_NAME" --no-healthcheck --memory=2g --cpus=2 \
   -v "$PWD:/src:ro" -v "$DOCS_TMP/site:/site" -w /src python:3.12-alpine \
   sh -ec 'python -m pip install --no-cache-dir -r docs/requirements.txt && mkdocs build --strict --site-dir /site'
