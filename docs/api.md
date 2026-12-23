@@ -9,6 +9,7 @@ Successful REST responses use the documented `ok`/`data` envelope, except health
 | Method | Route | Authentication | Description |
 |---|---|---|---|
 | GET | `/api/v1` | None | Versioned API route index |
+| GET | `/api/v1/homepage` | None | Localized homepage data used by `/`; returns `title`, `description`, `badge`, `lead_component`, `actions`, `stats`, and `sections` |
 | GET | `/api/v1/server/swagger` and `/api/swagger` | None | OpenAPI 3.1 JSON document |
 | GET, POST | `/api/v1/server/graphql` and `/api/graphql` | None | Read-only GraphQL query interface |
 | POST | `/api/v1/server/mcp`, `/api/mcp`, and `/mcp` | Owner Bearer | MCP Streamable HTTP JSON-RPC endpoint |
@@ -54,7 +55,7 @@ The quote list accepts optional case-insensitive `q`, `anime`, and `character` q
 
 Plain-text routes are available for random quote, quote list, health, and statistics. JSON APIs can also be accessed using `/api/healthz`, `/api/swagger`, `/api/graphql`, and `/api/mcp`. MCP aliases are `/api/mcp` and `/mcp`. Metrics endpoint aliases are listed above; each requires its matching configured bearer token unless `server.metrics.auth.allow_unauthenticated` is enabled.
 
-GraphQL supports `randomQuote { anime character quote }` and `quotes(q: ..., anime: ..., character: ...) { anime character quote }`. POST uses `application/json` with a `query` string; GET supplies `query` in the URL.
+GraphQL supports `randomQuote { anime character quote }` and `quotes(q: ..., anime: ..., character: ...) { anime character quote }`. POST uses `application/json` with a `query` string; GET supplies `query` in the URL. The no-JavaScript GraphiQL fallback submits to `/api/v1/server/graphql`.
 
 ## Browser pages
 

@@ -24,7 +24,6 @@ The stack binds the service to `172.17.0.1:64580` on the Docker host. See the [i
 ## Links
 
 - [Repository](https://github.com/apimgr/anime)
-- [ReadTheDocs documentation](https://apimgr-anime.readthedocs.io/)
 - [License](https://github.com/apimgr/anime/blob/main/LICENSE.md)
 
 On a running installation, the browser explorers are available at `/server/docs/swagger` and `/server/docs/graphql`.
