@@ -72,7 +72,7 @@ Public quote reads are anonymous. MCP and token-management routes require an own
 
 | Method | Route | Description |
 |---|---|---|
-| GET | `/api/v1` and `/api` | API route index |
+| GET | `/api/v1` | Versioned API route index |
 | GET | `/api/v1/random` | Return one random quote |
 | GET | `/api/v1/quotes` | List or search quotes with optional `q`, `anime`, and `character` filters |
 | GET | `/api/v1/stats` | Runtime and collection statistics |
@@ -100,7 +100,7 @@ Public quote reads are anonymous. MCP and token-management routes require an own
 | GET | `/api/autodiscover` | CLI release metadata |
 | GET | `/api/v1/cli/binaries/{file}` | Supported CLI release artifact |
 
-Direct aliases include `/api/healthz`, `/api/swagger`, `/api/graphql`, `/api/mcp`, `/mcp`, and `/graphql`. The browser pages include `/`, `/quotes`, the `/server/*` information and preference pages, `/server/contact`, `/server/security`, `/server/help/mcp`, `/server/docs/swagger`, and `/server/docs/graphql`. `/healthz` is an optional direct alias when `server.healthz.root.enabled` is true. Token action routes and preference-sync import are POST/GET actions and are not pages. See the [API reference](docs/api.md) for response formats and authentication details.
+Direct aliases include `/api/healthz`, `/api/swagger`, `/api/graphql`, `/api/mcp`, and `/mcp`. The browser pages include `/`, `/quotes`, the `/server/*` information and preference pages, `/server/contact`, `/server/security`, `/server/help/mcp`, `/server/docs/swagger`, and `/server/docs/graphql`. `/healthz` is an optional direct alias when `server.healthz.root.enabled` is true. Token action routes and preference-sync import are POST/GET actions and are not pages. See the [API reference](docs/api.md) for response formats and authentication details.
 
 ## Other
 

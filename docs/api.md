@@ -8,9 +8,9 @@ Successful REST responses use the documented `ok`/`data` envelope, except health
 
 | Method | Route | Authentication | Description |
 |---|---|---|---|
-| GET | `/api/v1` and `/api` | None | API route index |
+| GET | `/api/v1` | None | Versioned API route index |
 | GET | `/api/v1/server/swagger` and `/api/swagger` | None | OpenAPI 3.1 JSON document |
-| GET, POST | `/api/v1/server/graphql`, `/api/graphql`, and `/graphql` | None | Read-only GraphQL query interface |
+| GET, POST | `/api/v1/server/graphql` and `/api/graphql` | None | Read-only GraphQL query interface |
 | POST | `/api/v1/server/mcp`, `/api/mcp`, and `/mcp` | Owner Bearer | MCP Streamable HTTP JSON-RPC endpoint |
 | GET | `/api/v1/random` | None | One random quote |
 | GET | `/api/v1/quotes` | None | List and search quotes using optional `q`, `anime`, and `character` filters |
@@ -52,7 +52,7 @@ The primary token is issued through `POST /api/v1/server/preferences/tokens/prim
 
 The quote list accepts optional case-insensitive `q`, `anime`, and `character` query parameters, each up to 256 characters. `q` searches quote text, anime, and character; the other parameters narrow their corresponding fields. `/quotes` uses the same filters.
 
-Plain-text routes are available for random quote, quote list, health, and statistics. JSON APIs can also be accessed using `/api/healthz`, `/api/swagger`, `/api/graphql`, and `/api/mcp`. GraphQL also has `/graphql`. MCP aliases are `/api/mcp` and `/mcp`. Metrics endpoint aliases are listed above; each requires its matching configured bearer token unless `server.metrics.auth.allow_unauthenticated` is enabled.
+Plain-text routes are available for random quote, quote list, health, and statistics. JSON APIs can also be accessed using `/api/healthz`, `/api/swagger`, `/api/graphql`, and `/api/mcp`. MCP aliases are `/api/mcp` and `/mcp`. Metrics endpoint aliases are listed above; each requires its matching configured bearer token unless `server.metrics.auth.allow_unauthenticated` is enabled.
 
 GraphQL supports `randomQuote { anime character quote }` and `quotes(q: ..., anime: ..., character: ...) { anime character quote }`. POST uses `application/json` with a `query` string; GET supplies `query` in the URL.
 
