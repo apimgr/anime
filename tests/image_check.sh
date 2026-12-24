@@ -30,7 +30,7 @@ fi
 
 status=
 for ((attempt = 0; attempt < ${TOR_WAIT:-180}; attempt++)); do
-  response=$(curl -q --noproxy '*' -sS --max-time 5 "$BASE_URL/api/v1/server/healthz" 2>/dev/null || true)
+  response=$(curl -q --noproxy '*' -sS --max-time 5 -H 'Accept: application/json' "$BASE_URL/api/v1/server/healthz" 2>/dev/null || true)
   if [[ -n "$response" ]]; then
     if ! jq -e . >/dev/null 2>&1 <<<"$response"; then
       printf -v response_preview '%q' "${response:0:120}"
