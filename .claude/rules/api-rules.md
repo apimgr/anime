@@ -9,6 +9,7 @@
 
 ## CRITICAL - ALWAYS DO
 - Keep routes versioned, documented, and consistent with IDEA.md and generated OpenAPI.
+- Do not invent endpoint contracts: implement IDEA.md routes only when their full contract is specified.
 - Use the standard success envelope, RFC 7807 errors, request IDs, and negotiated formats.
 - Apply middleware in the order required by AI.md.
 - Serve TLS and certificate automation according to the configured SSL contract.

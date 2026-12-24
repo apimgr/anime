@@ -56,15 +56,18 @@ Branding, SEO, theme, notification delivery and preferences, rate and security r
 | `server.trusted_proxies.additional`, `.client_ip_header` | `server.yml` | Trusted proxy addresses/CIDRs/DNS names and the pinned or automatic client-IP header |
 | `server.pages.contact.enabled`, `.captcha`, `.antispam.*` | `server.d/pages.yml` | Contact/report form and abuse controls |
 | `server.contact.*` | `server.d/contact.yml` | DPO, general, abuse, admin, and security contacts |
-| `server.notifications.email.smtp.*`, `.from.*`, `.reply_to`, `.events.*` | `server.d/notifications.yml` | SMTP connection, sender, reply address, and event routing |
-| `server.notifications.disk_low.*` | `server.d/notifications.yml` | Scheduled disk usage alerts and per-volume repeat interval |
+| `notify.email.*` | `server.d/notifications.yml` | SMTP connection, sender, reply address, and event routing; the SMTP password belongs in `secrets.yml` |
+| `notify.disk_low.*` | `server.d/notifications.yml` | Scheduled disk usage alerts and per-volume repeat interval |
+| `notify.webui.*` | `server.d/notifications.yml` | Toast position and display durations |
 | `server.compliance.*` | `server.d/privacy.yml` | Optional compliance profiles; all are disabled by default |
 | `data.security_dir`, `data.cve.*`, `data.trivy.*` | `server.yml` | Security dataset storage and NVD/Trivy update settings |
 | `cli.binary_download.dir`, `.require_auth` | `server.d/maintenance.yml` | Operator-provisioned CLI release directory and optional bearer-token requirement for downloads |
 | `server.security.reports.retention_days` | `server.d/security.yml` | Closed-report retention |
 | `web.security.report_url`, `.contact`, `.policy`, `.keyservers`, `.publish_pgp_key` | `server.d/web.yml` | Security.txt, disclosure policy, and key publication |
 | `web.robots.allow`, `.deny` | `server.d/web.yml` | Crawler policy and sitemap inclusion |
-| `web.llms.enabled`, `.include_endpoints`, `.include_schemas`, `.custom_sections` | `server.d/web.yml` | LLM discovery output |
+| `web.ui.theme`, `.accent` | `server.d/web.yml` | Visitor theme and validated brand accent |
+| `web.announcements.enabled`, `.messages` | `server.d/web.yml` | Site announcement banners |
+| `web.llms.include_endpoints`, `.include_schemas`, `.custom_sections` | `server.d/web.yml` | LLM discovery output |
 | `server.update.branch`, `.auto_install`, `.defer_days`, `.cli_min_version` | `server.d/maintenance.yml` | Release channel and update behavior |
 
 ### Trusted proxies
@@ -166,10 +169,17 @@ the local database when present, with a
 Only `server.db` is included from the data directory by default. Use
 `--maintenance backup --include-data` to include other data files and
 `--maintenance backup --include-ssl` to include the config SSL directory.
+The archive also includes cache connection TLS files and syslog TLS files
+named by configuration, even when `--include-ssl` is omitted. These referenced
+files must be regular files under `{config_dir}/ssl/`; restore keeps their
+paths and installs client private keys with mode `0600`.
 When `server.backup.encryption_password` exists in `secrets.yml`, the archive is
 encrypted with AES-256-GCM using an Argon2id-derived key and receives an `.enc`
 suffix. Backups do not prompt for a password. If any `server.compliance`
 standard is enabled, an unset password blocks backup creation.
+The server creates `{cache_dir}/tmp/` at startup and stages SQLite snapshots
+and archives there; the completed archive is atomically placed in the backup
+directory. A missing runtime cache temp directory fails the backup.
 
 `--maintenance restore <file>` stages and verifies the archive before copying
 files into configured directories. It rejects path traversal, symbolic links,
@@ -221,7 +231,7 @@ The following list covers the server configuration fields. File locations are ex
 | `server.security.allowlist` | IP addresses and CIDR ranges that bypass the GeoIP country decision. |
 | `server.geoip` | `deny_countries`, `allow_countries`, `unknown_behavior`, `tor_behavior`, and named `presets` configure the always-active fail-open country risk signal. Empty country lists allow all countries. Unknown-location and Tor requests default to allowed; `allow_countries` takes precedence when both lists are set. |
 | `server.metrics` | `enabled`, `root.enabled`, `auth.allow_unauthenticated`, `include_system`, `include_runtime`, and `loki.max_entries/max_age` configure internal metrics. The `prometheus`, `grafana`, and `loki` bearer tokens are generated and stored in `secrets.yml`. |
-| `server.scheduler` | `timezone`, `catch_up_window`, and `tasks.<name>.schedule/enabled/retry_on_fail/retry_delay` configure the in-process scheduler. |
+| `server.scheduler` | `timezone`, `catch_up_window`, and `tasks.<name>.schedule/enabled/retry_on_fail/retry_delay/timeout` configure the in-process scheduler. Task timeouts default to the smaller of one hour and half the interval between runs, with a ten-second minimum. Runs use deadline contexts; overlapping due occurrences are persisted as skipped. |
 | `server.maintenance` | `self_healing.retry_interval` and `max_attempts` control retry timing; zero attempts means unlimited retries. `cleanup.disk_threshold` starts cleanup at 90 percent disk use by default and `cleanup.log_retention_days` keeps seven days of logs. Cleanup applies `server.backup.retention`, removes only old regular application logs and old `anime-` temporary files under the configured cache temp directory, and never follows symlinks. `notify.on_enter` and `notify.on_exit` control maintenance entry and recovery email to `contact.admin.email`; lifecycle audit events are recorded regardless of those switches. |
 | `server.tor` | Tor binary and hidden-service resource, bootstrap, network, and bandwidth settings. `expose` defaults to `false` and gates public onion-address publication. Tor starts automatically when a Tor binary is available; there is no enable toggle. |
 | `server.i2p` | I2P provider and eepsite settings. I2P is opt-in outside containers and defaults on in a container. `I2P_ENABLED` and `--i2p` override the configured setting; `--i2p=false` disables it. |
@@ -229,11 +239,11 @@ The following list covers the server configuration fields. File locations are ex
 | `server.pages.contact` | `enabled`, `captcha`, `captcha_site_key`, `captcha_secret_key`, and `success_message` control the public report form and CAPTCHA. `antispam.honeypot`, `min_fill_seconds`, `max_age_seconds`, `per_ip`, `per_email`, `global`, `window`, `max_links`, `reject_markup`, `blocked_words`, `blocked_email_domains`, `strikes`, `ban_hours`, `review_min_seconds`, `review_max_seconds`, and `duplicate_window_hours` control validation and abuse limits. Put the CAPTCHA secret in `secrets.yml`. |
 | `server.contact` | `dpo.name`, `dpo.email`, and each role's `email` configure report routing. The `admin`, `security`, `abuse`, and `general` roles support any number of webhook transports: `telegram`, `discord`, `slack`, `mattermost`, `pushover`, `gotify`, or `generic`. Webhook URLs and generated sibling signing secrets are migrated to `secrets.yml`; see [Integrations](integrations.md#webhook-notifications). |
 | `server.healthz.root.enabled` | Enables `/healthz` as a direct alias to the `/server/healthz` handler. It is disabled by default and negotiates HTML, JSON, or text in the same way as the canonical page. |
-| `server.notifications.email` | `smtp.host`, `smtp.port`, `smtp.username`, `smtp.password`, `smtp.tls`, `from.name`, `from.email`, `reply_to`, and `events.*` configure mail delivery and event routing. `reply_to` is also the default recipient for the email test command. Passwords belong in `secrets.yml`; supported `SMTP_*` environment variables override the corresponding SMTP values. |
-| `server.notifications.disk_low` | `enabled`, `threshold_percent`, `check_interval`, and `repeat` configure scheduled low-disk checks and per-volume notification deduplication. Defaults are 85 percent, five minutes, and 24 hours. |
+| `notify.email` | `smtp_host`, `smtp_port`, `smtp_username`, `smtp_tls`, `from_name`, `from_email`, `reply_to`, and `events_*` configure mail delivery and event routing. `reply_to` is also the default recipient for the email test command. Passwords belong in `secrets.yml`; supported `SMTP_*` environment variables override the corresponding SMTP values. |
+| `notify.disk_low` | `enabled`, `threshold_percent`, and `repeat` configure scheduled low-disk checks and per-volume notification deduplication. Defaults are 85 percent and 24 hours; cadence comes from `scheduler.disk_check.schedule`. |
 | `server.cache` | `type`, connection fields, `tls`, `tls_skip_verify`, `tls_ca`, `tls_cert`, `tls_key`, pool settings, `timeout`, `prefix`, and `ttl` configure the cache. TLS verification is selected with `tls_skip_verify: false`; CA and client-certificate filenames are resolved under `{config_dir}/ssl/`. |
 | `server.compliance` | `gdpr`, `ccpa`, `hipaa`, `soc2`, `pci_dss`, `iso27001`, `fedramp`, `lgpd`, `pipeda`, `appi`, and `pdpa` are optional compliance profiles, all disabled by default. Enabling any profile activates the stricter backup encryption requirements. |
-| `data` | `security_dir` sets the base directory for security datasets; `cve.source`, `cve.filter_by_cpe`, and `cve.api_key` configure NVD updates; `trivy.enabled` and `trivy.source` configure the optional Trivy dataset. CPE filtering defaults off so the full NVD feed is retained. The API key belongs in `secrets.yml`. |
+| `data` | `security_dir` sets the base directory for security datasets; `cve.source` selects the NVD JSON 2.0 data feeds; `trivy.enabled` and `trivy.source` configure the optional Trivy dataset. NVD feeds require no API key. |
 | `cli.binary_download` | `dir` selects the operator-provisioned release assets directory; `require_auth` defaults to false and can require a bearer token for downloads. The server does not fetch or build those assets. |
 | `server.privacy.data` | `sold`, `stored_on_server`, and `sharing[]` (`condition`, `when`, `data`) describe data use and sharing. |
 | `server.privacy.retention` | `period`, `export_available`, and `deletion_available` describe operational retention and visitor rights. |
@@ -242,10 +252,28 @@ The following list covers the server configuration fields. File locations are ex
 | `server.privacy.third_party.services[]` | `name`, `purpose`, `data_sent`, and `policy_url` document configured external services. |
 | `server.branding` | `title`, `tagline`, `description`, `logo`, `favicon`, and `content` configure the site identity and optional localized page content. `content` supports `header`, `footer`, `about`, `privacy`, and `terms`, with `format` and `body`. |
 | `server.seo` | `keywords`, `author`, `og_image`, `twitter_handle`, `title_separator`, `canonical`, `noindex`, and `meta_tags` configure page metadata. `opengraph.enabled/type/site_name` and `twitter.enabled/card/creator` control social cards. `verification.google`, `.bing`, `.yandex`, `.baidu`, `.pinterest`, `.facebook`, and `custom[]` name/property/content entries configure verification metadata. `sitemap.max_urls/include_images` and `feed.max_items/title` control discovery output. |
-| `web-ui` | `theme`, `logo`, `favicon`, and `notifications.enabled/announcements` configure browser appearance and operator announcements. |
-| `web-robots` | `allow[]` and `deny[]` set crawler rules and sitemap inclusion. |
-| `web-security` | `admin`, `cors`, `report_url`, `contact`, `policy`, `keyservers[]`, and `publish_pgp_key` configure security headers, CORS, reporting links, and optional public-key publication. |
-| `web-llms` | `enabled`, `include_endpoints`, `include_schemas`, and `custom_sections[]` control `/llms.txt` output. |
+| `notify.webui` | `position` (`top-right`, `top-left`, `bottom-right`, or `bottom-left`), `duration` (success/info seconds; `0` means manual dismissal), and `warning_duration` (warning seconds; `0` means manual dismissal) configure toast placement and timing. |
+| `web.ui` | `theme` and `accent` configure browser appearance. Accent is an optional `#RRGGBB` value; invalid values use the built-in palette. |
+| `web.announcements` | `enabled` and `messages[]` configure operator announcement banners. |
+
+Announcement messages support `id`, `type`, `title`, `message`, `start`, `end`, and `dismissible`. IDs are required and unique, using 1–64 lowercase letters, digits, or hyphens. Types are `info`, `warning`, `error`, and `success`; an omitted type defaults to `info`. `start` and `end` are UTC RFC 3339 timestamps. Invalid messages are skipped with a warning. Dismissal is stored in the visitor's `dismissed_announcements` cookie.
+
+```yaml
+web:
+  announcements:
+    enabled: true
+    messages:
+      - id: maintenance-2026-12
+        type: warning
+        title: Scheduled maintenance
+        message: Service may be unavailable during the maintenance window.
+        start: "2026-12-25T02:00:00Z"
+        end: "2026-12-25T04:00:00Z"
+        dismissible: true
+```
+| `web.robots` | `allow[]` and `deny[]` set crawler rules and sitemap inclusion. |
+| `web.security` | `admin`, `cors`, `report_url`, `contact`, `policy`, `expires`, `keyservers[]`, and `publish_pgp_key` configure security headers, CORS, reporting links, and optional public-key publication. |
+| `web.llms` | `include_endpoints`, `include_schemas`, and `custom_sections[]` control `/llms.txt` output. |
 
 Configuration values are validated at load time; invalid values use their documented defaults and are logged. Not every field is safe to expose to the environment: use the file merge order and secret handling above for credentials.
 
@@ -264,12 +292,13 @@ backups, disk checks, health checks, and daily update checks. Tor and I2P health
 tasks are registered only when their overlay is active. Task configuration and
 run history persist in SQLite; `run` queues execution for the live scheduler or
 the next startup. A failed task is audited and can be retried according to its
-`retry_on_fail` and `retry_delay` settings.
+`retry_on_fail`, `retry_delay`, and `timeout` settings. A deadline cancels
+context-aware task calls and records a failed run when its timeout expires.
 
 ## Email notifications
 
-SMTP settings are under `server.notifications.email.smtp`; the password belongs
-in `secrets.yml`. Mail delivery is enabled only when SMTP is configured and a
+SMTP settings are under `notify.email`; the password belongs in `secrets.yml`.
+Mail delivery is enabled only when SMTP is configured and a
 valid admin recipient is present at `server.contact.admin.email`. Startup probes
 SMTP and reports its status through the server's email health fields. Templates
 are customizable under the configuration template directory, use translation
@@ -382,12 +411,11 @@ is always active; `server.security.blocklists.extra_sources` adds HTTPS IP or
 domain lists. Failed or invalid updates keep the last good directory active,
 and health reports missing or stale data as `error` or `degraded`.
 
-The NVD endpoint and optional OCI Trivy reference are configured under
-`data.cve.source` and `data.trivy`. Set `data.trivy.enabled: true` to enable
-Trivy downloads. Store the optional NVD API key under `data.cve.api_key` in
-`secrets.yml`; it is removed from the ordinary YAML configuration during
-secret migration. NVD requests are paged and rate limited; HTTP 403/429 errors
-are retried by the next scheduled run without preventing startup.
+The NVD JSON 2.0 feed base URL and optional OCI Trivy reference are configured
+under `data.cve.source` and `data.trivy`. Set `data.trivy.enabled: true` to
+enable Trivy downloads. NVD feeds need no API key. Feed files are checksum
+verified and merged atomically; a failed update keeps the previous database
+active without preventing startup.
 
 ## TLS and log rotation
 

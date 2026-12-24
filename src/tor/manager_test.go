@@ -251,6 +251,11 @@ func TestManagerStartupAndPublicLifecycle(t *testing.T) {
 	if err := manager.UpdateConfig(Config{}); err == nil {
 		t.Fatal("invalid Tor config was accepted")
 	}
+	updateContext, stopUpdate := context.WithCancel(context.Background())
+	stopUpdate()
+	if err := manager.UpdateConfigContext(updateContext, DefaultConfig()); err != context.Canceled {
+		t.Fatalf("canceled Tor update error = %v, want context.Canceled", err)
+	}
 	cancel()
 	if err := manager.Close(); err != nil {
 		t.Fatal(err)

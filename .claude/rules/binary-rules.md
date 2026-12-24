@@ -6,12 +6,14 @@
 - Never build, run, or test Go binaries directly on the host.
 - Never enable CGO or add an undocumented runtime dependency.
 - Never use short CLI flags other than `-h` and `-v`.
+- Never use a non-CSPRNG source for security-sensitive identifiers or tokens.
 
 ## CRITICAL - ALWAYS DO
 - Build server and required client as static binaries with CGO disabled.
 - Keep CLI parsing, color, language, version, and error behavior consistent with AI.md.
 - Provide the required client commands, TUI, and shell completions.
 - Exercise compiled binaries in Docker or Incus only.
+- Keep the required server and client command behavior consistent across supported operating systems.
 
 ## KEY DECISIONS (pre-answered)
 | Question | Answer | Spec Reference |

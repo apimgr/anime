@@ -59,7 +59,7 @@ pipeline {
                     } else if (env.TAG_NAME) {
                         // Stable release build (tag push) - matches release.yml
                         env.BUILD_TYPE = 'release'
-                        env.VERSION = env.TAG_NAME.replaceFirst('^v', '')
+                        env.VERSION = env.TAG_NAME.replaceFirst('^[vV]', '')
                     } else if (env.BRANCH_NAME == 'main') {
                         // Devel build - matches devel.yml
                         // Devel identity is the commit being built, not a timestamp
@@ -75,7 +75,19 @@ pipeline {
                     env.BUILD_DATE = sh(script: "date -u -d @${env.BUILD_EPOCH} +\"%Y-%m-%dT%H:%M:%SZ\"", returnStdout: true).trim()
                     // OFFICIAL_SITE (optional): site.txt wins; otherwise use Jenkins credentials or leave empty
                     // Never guess or assume - must be explicitly defined by user
-                    env.OFFICIAL_SITE = sh(script: '[ -f site.txt ] && cat site.txt || echo "${OFFICIAL_SITE:-}"', returnStdout: true).trim()
+                    env.OFFICIAL_SITE = sh(script: '''
+                        set -eu
+                        SITE_URL="${OFFICIAL_SITE:-}"
+                        if [ -f site.txt ]; then SITE_URL="$(head -n 1 site.txt)"; fi
+                        case "$SITE_URL" in *$'\\n'*|*$'\\r'*) echo "OFFICIAL_SITE must be one line" >&2; exit 1 ;; esac
+                        case "$SITE_URL" in ''|http://*|https://*) ;; *) echo "OFFICIAL_SITE must be an http(s) URL" >&2; exit 1 ;; esac
+                        if [ -n "$SITE_URL" ]; then
+                            if printf '%s' "$SITE_URL" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "OFFICIAL_SITE has characters outside a URL" >&2; exit 1; fi
+                            SITE_AUTHORITY=${SITE_URL#http://}; SITE_AUTHORITY=${SITE_AUTHORITY#https://}; SITE_AUTHORITY=${SITE_AUTHORITY%%[/?#]*}
+                            if [ -z "$SITE_AUTHORITY" ]; then echo "OFFICIAL_SITE must include a host" >&2; exit 1; fi
+                        fi
+                        printf '%s' "$SITE_URL"
+                    ''', returnStdout: true).trim()
                     env.LDFLAGS = "-s -w -X 'main.Version=${env.VERSION}' -X 'main.CommitID=${env.COMMIT_ID}' -X 'main.BuildEpoch=${env.BUILD_EPOCH}' -X 'main.OfficialSite=${env.OFFICIAL_SITE}'"
                     env.HAS_CLI = sh(script: '[ -d src/client ] && echo true || echo false', returnStdout: true).trim()
                 }
@@ -404,9 +416,9 @@ pipeline {
                         -w /app \
                         casjaysdev/go:latest \
                         sh -c 'set -eu
-                        mkdir -p "${TMPDIR:-/tmp}/${PROJECT_ORG}"
-                        COVDIR=$(mktemp -d "${TMPDIR:-/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}-XXXXXX")
-                        trap "rm -rf $COVDIR" EXIT
+                        mkdir -p "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs"
+                        COVDIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs/${INTERNAL_NAME}-XXXXXX")
+                        trap "rm -r -- $COVDIR" EXIT
                         go vet ./...
                         staticcheck ./...
                         govulncheck ./...

@@ -10,7 +10,38 @@ import (
 )
 
 type serverTLSPaths struct {
+	Cache struct {
+		CA   string `yaml:"tls_ca"`
+		Cert string `yaml:"tls_cert"`
+		Key  string `yaml:"tls_key"`
+	} `yaml:"cache"`
+	Log struct {
+		Syslog struct {
+			CA   string `yaml:"tls_ca_file"`
+			Cert string `yaml:"tls_client_cert_file"`
+			Key  string `yaml:"tls_client_key_file"`
+		} `yaml:"syslog"`
+	} `yaml:"log"`
 	Server struct {
+		Cache struct {
+			CA   string `yaml:"tls_ca"`
+			Cert string `yaml:"tls_cert"`
+			Key  string `yaml:"tls_key"`
+		} `yaml:"cache"`
+		Log struct {
+			Syslog struct {
+				CA   string `yaml:"tls_ca_file"`
+				Cert string `yaml:"tls_client_cert_file"`
+				Key  string `yaml:"tls_client_key_file"`
+			} `yaml:"syslog"`
+		} `yaml:"log"`
+		Logs struct {
+			Syslog struct {
+				CA   string `yaml:"tls_ca_file"`
+				Cert string `yaml:"tls_client_cert_file"`
+				Key  string `yaml:"tls_client_key_file"`
+			} `yaml:"syslog"`
+		} `yaml:"logs"`
 		SSL struct {
 			Cert string `yaml:"cert"`
 			Key  string `yaml:"key"`
@@ -18,7 +49,75 @@ type serverTLSPaths struct {
 	} `yaml:"server"`
 }
 
+func referencedTLSFiles(configDir string) (map[string]string, error) {
+	if configDir == "" {
+		return nil, nil
+	}
+	contents, err := os.ReadFile(filepath.Join(configDir, "server.yml"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read referenced TLS paths from server.yml: %w", err)
+	}
+	var settings serverTLSPaths
+	if err := yaml.Unmarshal(contents, &settings); err != nil {
+		return nil, fmt.Errorf("parse referenced TLS paths from server.yml: %w", err)
+	}
+	sslRoot, err := filepath.Abs(filepath.Join(configDir, "ssl"))
+	if err != nil {
+		return nil, err
+	}
+	configured := []struct{ key, value string }{
+		{"cache.tls_ca", settings.Cache.CA},
+		{"cache.tls_cert", settings.Cache.Cert},
+		{"cache.tls_key", settings.Cache.Key},
+		{"log.syslog.tls_ca_file", settings.Log.Syslog.CA},
+		{"log.syslog.tls_client_cert_file", settings.Log.Syslog.Cert},
+		{"log.syslog.tls_client_key_file", settings.Log.Syslog.Key},
+		{"cache.tls_ca", settings.Server.Cache.CA},
+		{"cache.tls_cert", settings.Server.Cache.Cert},
+		{"cache.tls_key", settings.Server.Cache.Key},
+		{"log.syslog.tls_ca_file", settings.Server.Log.Syslog.CA},
+		{"log.syslog.tls_client_cert_file", settings.Server.Log.Syslog.Cert},
+		{"log.syslog.tls_client_key_file", settings.Server.Log.Syslog.Key},
+		{"logs.syslog.tls_ca_file", settings.Server.Logs.Syslog.CA},
+		{"logs.syslog.tls_client_cert_file", settings.Server.Logs.Syslog.Cert},
+		{"logs.syslog.tls_client_key_file", settings.Server.Logs.Syslog.Key},
+	}
+	files := make(map[string]string)
+	for _, item := range configured {
+		if item.value == "" {
+			continue
+		}
+		path := item.value
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(sslRoot, path)
+		}
+		path, err = filepath.Abs(path)
+		if err != nil {
+			return nil, fmt.Errorf("resolve %s path: %w", item.key, err)
+		}
+		relative, err := filepath.Rel(sslRoot, path)
+		if err != nil || relative == ".." || startsWithParent(relative) || filepath.IsAbs(relative) {
+			return nil, fmt.Errorf("%s must resolve inside config ssl directory", item.key)
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return nil, fmt.Errorf("inspect %s file %q: %w", item.key, path, err)
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("%s path is not a regular file", item.key)
+		}
+		files[filepath.ToSlash(filepath.Join("config", "ssl", relative))] = path
+	}
+	return files, nil
+}
+
 func externalTLSFiles(configDir string) (map[string]string, error) {
+	if configDir == "" {
+		return nil, nil
+	}
 	serverConfig := filepath.Join(configDir, "server.yml")
 	contents, err := os.ReadFile(serverConfig)
 	if errors.Is(err, os.ErrNotExist) {

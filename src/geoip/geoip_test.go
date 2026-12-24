@@ -27,6 +27,16 @@ func TestCountryPolicyAllowlistWins(t *testing.T) {
 	}
 }
 
+func TestCountryResultDistinguishesUnavailableData(t *testing.T) {
+	manager := New(t.TempDir())
+	if country, available := manager.CountryResult(net.ParseIP("8.8.8.8")); country != "" || available {
+		t.Fatalf("missing country data result = %q, %t; want unavailable", country, available)
+	}
+	if country, available := manager.CountryResult(net.ParseIP("192.168.1.1")); country != "" || available {
+		t.Fatalf("private IP result = %q, %t; want not looked up", country, available)
+	}
+}
+
 func TestPublicIPExcludesNonPublicAddresses(t *testing.T) {
 	for _, value := range []string{"127.0.0.1", "10.0.0.1", "192.168.1.1", "::1", "fe80::1"} {
 		if publicIP(net.ParseIP(value)) {
@@ -94,8 +104,13 @@ func TestSwapDatabaseSetRollsBackInvalidPublishedSet(t *testing.T) {
 
 func TestLoadAndLookupFailOpenWithoutCountryDatabase(t *testing.T) {
 	manager := New(t.TempDir())
-	if err := manager.Load(); err == nil {
-		t.Fatal("missing country database did not report a health error")
+	if err := manager.Load(); err != nil {
+		t.Fatalf("missing enrichment database must not prevent startup: %v", err)
+	}
+	for key, status := range manager.HealthStatuses() {
+		if status != "degraded" {
+			t.Errorf("missing database check %s = %q, want degraded", key, status)
+		}
 	}
 	if country := manager.Country(net.ParseIP("1.1.1.1")); country != "" {
 		t.Fatalf("missing database returned country %q", country)
@@ -132,21 +147,16 @@ func TestFetchAndStageRejectBadUpstreamData(t *testing.T) {
 		t.Fatal("upstream error status was accepted")
 	}
 	stage := t.TempDir()
+	var requests []string
 	manager.client = &http.Client{Transport: geoIPRoundTripper(func(request *http.Request) (*http.Response, error) {
-		body := strings.Repeat("0", 64) + "  file\n"
-		if strings.Contains(request.URL.Path, "/latest/") {
-			body = "not a MaxMind database"
-		}
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+		requests = append(requests, request.URL.String())
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("not a MaxMind database")), Header: make(http.Header)}, nil
 	})}
-	if err := manager.stageDatabase(context.Background(), stage, databases[0].name); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
-		t.Fatalf("invalid staged database error = %v", err)
+	if err := manager.stageDatabase(context.Background(), stage, databases[0].name); err == nil {
+		t.Fatal("invalid MMDB database was accepted")
 	}
-	manager.client = &http.Client{Transport: geoIPRoundTripper(func(*http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("bad checksum\n")), Header: make(http.Header)}, nil
-	})}
-	if err := manager.stageDatabase(context.Background(), stage, databases[0].name); err == nil || !strings.Contains(err.Error(), "invalid checksum") {
-		t.Fatalf("invalid checksum error = %v", err)
+	if len(requests) != 1 || !strings.HasSuffix(requests[0], "/latest/"+databases[0].name) {
+		t.Fatalf("stage fetched unexpected upstream URLs: %v", requests)
 	}
 }
 
@@ -161,8 +171,5 @@ func TestUnusedSiblingAndConstantTimeComparison(t *testing.T) {
 	}
 	if _, err := os.Stat(sibling); !os.IsNotExist(err) {
 		t.Fatalf("reserved sibling path should not exist: %v", err)
-	}
-	if !equalBytes([]byte("same"), []byte("same")) || equalBytes([]byte("same"), []byte("different")) || equalBytes([]byte("a"), []byte("")) {
-		t.Fatal("constant-time byte comparison returned an incorrect result")
 	}
 }

@@ -13,43 +13,176 @@
  * @param {string} type - Type of toast: 'info', 'success', 'warning', 'error'
  * @param {number} duration - How long to show the toast (ms)
  */
-function showToast(message, type = 'info', duration = 3000) {
+const toastQueue = [];
+const activeToasts = new Map();
+let toastSequence = 0;
+
+function showToast(message, type = 'info') {
   const container = document.getElementById('toast-container');
-  if (!container) return;
+  if (!container) return '';
 
-  const toast = document.createElement('div');
-  toast.className = `toast ${type}`;
-
-  const icons = {
-    success: '✓',
-    error: '✕',
-    warning: '⚠',
-    info: 'ℹ'
+  const id = `toast-${++toastSequence}`;
+  const durations = {
+    success: Number(container.dataset.toastDuration || 3) * 1000,
+    info: Number(container.dataset.toastDuration || 3) * 1000,
+    warning: Number(container.dataset.toastWarningDuration || 5) * 1000,
+    error: 0
   };
-
-  const icon = document.createElement('span');
-  icon.className = 'toast-icon';
-  icon.setAttribute('aria-hidden', 'true');
-  icon.textContent = icons[type] || icons.info;
-  const text = document.createElement('span');
-  text.className = 'toast-message';
-  text.textContent = message;
-  const close = document.createElement('button');
-  close.className = 'toast-close';
-  close.type = 'button';
-  close.dataset.action = 'close-toast';
-  close.setAttribute('aria-label', document.documentElement.dataset.closeNotification);
-  close.textContent = '×';
-  close.addEventListener('click', () => toast.remove());
-  toast.append(icon, text, close);
-
-  container.appendChild(toast);
-
-  setTimeout(() => {
-    toast.classList.add('toast-dismissed');
-    setTimeout(() => toast.remove(), 300);
-  }, duration);
+  const duration = durations[type] ?? durations.info;
+  const record = {
+    id,
+    message,
+    type: durations[type] === undefined ? 'info' : type,
+    duration,
+    remaining: duration
+  };
+  toastQueue.push(record);
+  renderQueuedToasts(container);
+  return id;
 }
+
+function renderQueuedToasts(container) {
+  while (container.children.length < 5 && toastQueue.length > 0) {
+    const record = toastQueue.shift();
+    const toast = document.createElement('div');
+    toast.id = record.id;
+    toast.className = `toast toast-${record.type}`;
+    toast.setAttribute('role', 'alert');
+    toast.setAttribute('aria-live', 'polite');
+
+    const icons = {
+      success: '✓',
+      error: '✕',
+      warning: '⚠',
+      info: 'ℹ'
+    };
+
+    const icon = document.createElement('span');
+    icon.className = 'toast-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.textContent = icons[record.type];
+    const text = document.createElement('span');
+    text.className = 'toast-message';
+    text.textContent = record.message;
+    const close = document.createElement('button');
+    close.className = 'toast-close';
+    close.type = 'button';
+    close.dataset.action = 'close-toast';
+    close.setAttribute('aria-label', document.documentElement.dataset.closeNotification);
+    close.textContent = '×';
+    close.addEventListener('click', () => dismissToast(record.id));
+    const progress = document.createElement('div');
+    progress.className = 'toast-progress';
+    toast.append(icon, text, close, progress);
+    record.element = toast;
+    record.container = container;
+    activeToasts.set(record.id, record);
+    container.prepend(toast);
+
+    toast.addEventListener('click', (event) => {
+      if (event.target !== close) dismissToast(record.id);
+    });
+    toast.addEventListener('mouseenter', () => pauseToast(record));
+    toast.addEventListener('mouseleave', () => resumeToast(record));
+    resumeToast(record);
+  }
+}
+
+function pauseToast(record) {
+  if (!record.timer) return;
+  clearTimeout(record.timer);
+  record.timer = null;
+  record.remaining = Math.max(0, record.remaining - (Date.now() - record.started));
+}
+
+function resumeToast(record) {
+  if (record.duration <= 0 || record.timer || !record.element?.isConnected) return;
+  record.started = Date.now();
+  record.timer = setTimeout(() => dismissToast(record.id), record.remaining);
+}
+
+function dismissToast(id) {
+  const queuedIndex = toastQueue.findIndex((record) => record.id === id);
+  if (queuedIndex !== -1) {
+    toastQueue.splice(queuedIndex, 1);
+    return;
+  }
+  const toast = document.getElementById(id);
+  if (!toast) return;
+  const record = activeToasts.get(id);
+  if (record?.timer) clearTimeout(record.timer);
+  if (record) record.timer = null;
+  if (record?.closing) return;
+  if (record) record.closing = true;
+  toast.classList.add('toast-dismissed');
+  const removeToast = () => {
+    if (!toast.isConnected) return;
+    toast.remove();
+    activeToasts.delete(id);
+    const container = document.getElementById('toast-container');
+    if (container) renderQueuedToasts(container);
+  };
+  toast.addEventListener('transitionend', removeToast, { once: true });
+  setTimeout(removeToast, 300);
+}
+
+function dismissAllToasts() {
+  toastQueue.length = 0;
+  document.querySelectorAll('.toast-container .toast').forEach((toast) => dismissToast(toast.id));
+}
+
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  const toast = document.querySelector('.toast-container .toast');
+  if (toast) dismissToast(toast.id);
+});
+
+function loadScript(source) {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = source;
+    script.async = false;
+    script.onload = () => {
+      script.remove();
+      resolve();
+    };
+    script.onerror = () => {
+      script.remove();
+      reject(new Error('script load failed'));
+    };
+    document.body.append(script);
+  });
+}
+
+function stampedAsset(path) {
+  return `${path}?v=${encodeURIComponent(document.documentElement.dataset.buildStamp || '')}`;
+}
+
+async function loadPageScripts() {
+  try {
+    if (document.getElementById('swagger-ui')) {
+      await loadScript(stampedAsset('/static/vendor/swagger-ui/swagger-ui-bundle.js'));
+      await loadScript(stampedAsset('/static/vendor/swagger-ui/swagger-ui-standalone-preset.js'));
+      await loadScript(stampedAsset('/static/js/docs-swagger.js'));
+    }
+    if (document.getElementById('graphiql')) {
+      await loadScript(stampedAsset('/static/vendor/graphiql/react.production.min.js'));
+      await loadScript(stampedAsset('/static/vendor/graphiql/react-dom.production.min.js'));
+      await loadScript(stampedAsset('/static/vendor/graphiql/graphiql.min.js'));
+      await loadScript(stampedAsset('/static/js/docs-graphql.js'));
+    }
+    if (document.querySelector('.g-recaptcha')) {
+      await loadScript('https://www.google.com/recaptcha/api.js');
+    }
+    if (document.querySelector('.h-captcha')) {
+      await loadScript('https://js.hcaptcha.com/1/api.js');
+    }
+  } catch {
+    showToast(document.documentElement.dataset.apiError, 'error');
+  }
+}
+
+void loadPageScripts();
 
 // ============================================
 // Modal Dialogs
@@ -67,22 +200,16 @@ function showModal(title, content, modalId = 'dynamic-modal') {
     existingModal.remove();
   }
 
-  const modal = document.createElement('div');
+  const modal = document.createElement('dialog');
   modal.id = modalId;
-  modal.className = 'modal active';
-  modal.setAttribute('role', 'dialog');
-  modal.setAttribute('aria-modal', 'true');
-  modal.setAttribute('aria-label', title);
+  modal.className = 'modal';
   modal.returnFocus = document.activeElement;
-  const backdrop = document.createElement('div');
-  backdrop.className = 'modal-backdrop';
-  backdrop.dataset.closeModal = modalId;
-  const panel = document.createElement('div');
-  panel.className = 'modal-content';
   const header = document.createElement('div');
   header.className = 'modal-header';
   const heading = document.createElement('h2');
+  heading.id = `${modalId}-title`;
   heading.textContent = title;
+  modal.setAttribute('aria-labelledby', heading.id);
   const close = document.createElement('button');
   close.className = 'modal-close';
   close.type = 'button';
@@ -93,36 +220,20 @@ function showModal(title, content, modalId = 'dynamic-modal') {
   const body = document.createElement('div');
   body.className = 'modal-body';
   body.textContent = content;
-  panel.append(header, body);
-  modal.append(backdrop, panel);
+  modal.append(header, body);
 
-  let container = document.getElementById('modal-container');
-  if (!container) {
-    container = document.createElement('div');
-    container.id = 'modal-container';
-    document.body.appendChild(container);
-  }
-  container.appendChild(modal);
-  close.focus();
-  modal.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      closeModal(modalId);
-      return;
-    }
-    if (event.key !== 'Tab') return;
-    const focusable = modal.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])');
-    if (!focusable.length) return;
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
+  const toast = document.querySelector('.toast-container');
+  if (toast) toast.insertAdjacentElement('afterend', modal);
+  else document.body.append(modal);
+  modal.addEventListener('click', (event) => {
+    if (event.target === modal) closeModal(modalId);
   });
+  modal.addEventListener('close', () => {
+    modal.remove();
+    modal.returnFocus?.focus();
+  }, { once: true });
+  modal.showModal();
+  close.focus();
 }
 
 /**
@@ -131,13 +242,7 @@ function showModal(title, content, modalId = 'dynamic-modal') {
  */
 function closeModal(modalId = 'dynamic-modal') {
   const modal = document.getElementById(modalId);
-  if (modal) {
-    modal.classList.remove('active');
-    setTimeout(() => {
-      modal.remove();
-      modal.returnFocus?.focus();
-    }, 300);
-  }
+  if (modal?.open) modal.close();
 }
 
 // ============================================
@@ -199,7 +304,7 @@ async function getRandomQuote() {
   try {
     const quote = await apiGet('/api/v1/random');
     displayQuote(quote);
-    showToast(document.documentElement.dataset.newQuote, 'success', 2000);
+    showToast(document.documentElement.dataset.newQuote, 'success');
   } catch (error) {
     console.error('Failed to fetch random quote:', error);
   }
@@ -230,7 +335,7 @@ function copyQuote() {
   if (quoteText && quoteCharacter && quoteAnime && navigator.clipboard) {
     const text = `"${quoteText.textContent}" - ${quoteCharacter.textContent}, ${quoteAnime.textContent}`;
     navigator.clipboard.writeText(text).then(() => {
-      showToast(document.documentElement.dataset.quoteCopied, 'success', 2000);
+      showToast(document.documentElement.dataset.quoteCopied, 'success');
     }).catch(() => {
       showToast(document.documentElement.dataset.copyFailed, 'error');
     });
@@ -247,7 +352,11 @@ async function fetchWithTimeout(resource, options = {}) {
     const currentBuild = document.documentElement.dataset.buildStamp;
     const responseBuild = response.headers.get('X-Build');
     if (responseBuild && currentBuild && responseBuild !== currentBuild) {
-      showUpdateNotification();
+      if (hasDirtyForms()) {
+        showUpdateNotification(await navigator.serviceWorker?.getRegistration());
+      } else {
+        reloadAfterUpdate();
+      }
     }
     return response;
   } finally {
@@ -264,29 +373,51 @@ let updateReloading = false;
 let updateBanner;
 let pendingInstallPrompt;
 
-function showUpdateNotification() {
-  if (updateBanner || !document.body) return;
-  updateBanner = document.createElement('aside');
-  updateBanner.className = 'pwa-update-banner';
-  updateBanner.setAttribute('aria-live', 'polite');
-  const message = document.createElement('p');
-  message.textContent = document.documentElement.dataset.updateAvailable;
+function isInstalledApp() {
+  return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+}
+
+function showUpdateNotification(registration) {
+  if (!isInstalledApp()) {
+    if (registration?.waiting) registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+    return;
+  }
+  const dock = document.getElementById('banner-dock');
+  if (!dock || dock.querySelector('[data-update-banner]')) return;
+  updateBanner = document.createElement('div');
+  updateBanner.className = 'site-banner site-banner-info';
+  updateBanner.setAttribute('data-update-banner', '');
+  const message = document.createElement('span');
+  message.className = 'site-banner-text';
+  message.textContent = dock.dataset.updateAvailable;
   const update = document.createElement('button');
   update.type = 'button';
   update.className = 'btn btn-primary';
-  update.textContent = document.documentElement.dataset.updateNow;
+  update.textContent = dock.dataset.updateNow;
   update.addEventListener('click', updateApp);
   const later = document.createElement('button');
   later.type = 'button';
   later.className = 'btn btn-secondary';
-  later.textContent = document.documentElement.dataset.updateLater;
+  later.textContent = dock.dataset.updateLater;
   later.addEventListener('click', () => {
     updateBanner?.remove();
     updateBanner = null;
   });
   updateBanner.append(message, update, later);
-  document.body.append(updateBanner);
+  dock.append(updateBanner);
 }
+
+document.querySelectorAll('.site-banner .site-banner-dismiss').forEach((form) => {
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    fetch(form.action, { method: 'POST', body: new FormData(form), credentials: 'same-origin' })
+      .then((response) => {
+        if (response.ok) form.closest('.site-banner')?.remove();
+        else form.submit();
+      })
+      .catch(() => form.submit());
+  });
+});
 
 function reloadAfterUpdate() {
   if (updateReloading) return;
@@ -296,7 +427,7 @@ function reloadAfterUpdate() {
 
 async function updateApp() {
   if (hasDirtyForms()) {
-    showToast(document.documentElement.dataset.updateDirty, 'warning', 5000);
+    showToast(document.documentElement.dataset.updateDirty, 'warning');
     return;
   }
   updateAccepted = true;
@@ -350,7 +481,9 @@ function initializeInstallPrompt() {
 }
 
 function storeOfflineStrings() {
-  if (!('caches' in window)) return;
+  if (!('caches' in window) || !('serviceWorker' in navigator)) return;
+  const workerRequired = document.querySelector('meta[name="service-worker"][content="required"]') !== null;
+  if (!isInstalledApp() && !workerRequired) return;
   const documentElement = document.documentElement;
   const strings = {
     lang: documentElement.lang,
@@ -379,23 +512,49 @@ function storeOfflineStrings() {
 
 async function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
+  const workerRequired = document.querySelector('meta[name="service-worker"][content="required"]') !== null;
+  if (!isInstalledApp() && !workerRequired) {
+    await removeServiceWorkers();
+    return;
+  }
   try {
-    const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' });
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       storeOfflineStrings();
       if (updateAccepted) reloadAfterUpdate();
     });
-    if (registration.waiting && navigator.serviceWorker.controller) showUpdateNotification();
+    if (registration.waiting && navigator.serviceWorker.controller) updateApp();
+    const checkForUpdate = () => registration.update().catch(() => {});
+    checkForUpdate();
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') checkForUpdate();
+    });
+    window.addEventListener('online', checkForUpdate);
     registration.addEventListener('updatefound', () => {
       const worker = registration.installing;
       worker?.addEventListener('statechange', () => {
-        if (worker.state === 'installed' && navigator.serviceWorker.controller) showUpdateNotification();
+        if (worker.state === 'installed' && navigator.serviceWorker.controller) showUpdateNotification(registration);
       });
     });
-    window.setInterval(() => registration.update().catch(() => {}), 60 * 60 * 1000);
+    window.setInterval(checkForUpdate, 60 * 60 * 1000);
   } catch {
     // The server-rendered application remains fully usable without a service worker.
   }
+}
+
+async function removeServiceWorkers() {
+  try {
+    const registrations = await navigator.serviceWorker.getRegistrations();
+    await Promise.all(registrations.map((registration) => registration.unregister()));
+    const names = await window.caches.keys();
+    await Promise.all(names.filter((name) => name.startsWith('anime-')).map((name) => window.caches.delete(name)));
+  } catch {
+    // Storage is optional; the server-rendered application remains usable.
+  }
+}
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', registerServiceWorker, { once: true });
 }
 
 // ============================================
@@ -500,6 +659,37 @@ const bootTimer = window.setTimeout(async () => {
  * Initialize the application
  */
 document.addEventListener('DOMContentLoaded', () => {
+  const healthRefreshControl = document.getElementById('health-refresh-control');
+  if (healthRefreshControl) {
+    const refreshLine = document.createElement('p');
+    refreshLine.className = 'auto-refresh';
+    const prefix = document.createTextNode(`${healthRefreshControl.dataset.autoRefreshPrefix} `);
+    const healthCountdown = document.createElement('span');
+    healthCountdown.id = 'countdown';
+    healthCountdown.textContent = '30';
+    const suffix = document.createTextNode(healthRefreshControl.dataset.secondsSuffix + ' ');
+    const healthPause = document.createElement('button');
+    healthPause.type = 'button';
+    healthPause.id = 'health-refresh-pause';
+    healthPause.setAttribute('aria-pressed', 'false');
+    refreshLine.append(prefix, healthCountdown, suffix, healthPause);
+    healthRefreshControl.after(refreshLine);
+    let remaining = 30;
+    let paused = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    healthPause.setAttribute('aria-pressed', String(paused));
+    healthPause.textContent = paused ? healthRefreshControl.dataset.resumeLabel : healthRefreshControl.dataset.pauseLabel;
+    healthPause.addEventListener('click', () => {
+      paused = !paused;
+      healthPause.setAttribute('aria-pressed', String(paused));
+      healthPause.textContent = paused ? healthRefreshControl.dataset.resumeLabel : healthRefreshControl.dataset.pauseLabel;
+    });
+    window.setInterval(() => {
+      if (paused) return;
+      remaining -= 1;
+      healthCountdown.textContent = String(remaining);
+      if (remaining <= 0) window.location.reload();
+    }, 1000);
+  }
   window.clearTimeout(bootTimer);
   try {
     sessionStorage.removeItem('anime_recovered');
@@ -508,7 +698,6 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   storeOfflineStrings();
   initializeInstallPrompt();
-  registerServiceWorker();
   document.addEventListener('input', (event) => {
     const form = event.target.closest('form');
     if (form) form.dataset.pwaDirty = 'true';
@@ -566,7 +755,7 @@ document.addEventListener('DOMContentLoaded', () => {
           const target = document.getElementById(control.dataset.copyTarget);
           if (target && navigator.clipboard) {
             navigator.clipboard.writeText(target.value || target.textContent || '').then(() => {
-              showToast(document.documentElement.dataset.copyComplete, 'success', 2000);
+              showToast(document.documentElement.dataset.copyComplete, 'success');
             }).catch(() => {
               showToast(document.documentElement.dataset.copyFailed, 'error');
             });

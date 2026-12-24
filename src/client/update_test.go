@@ -52,7 +52,7 @@ func TestCheckCLIUpdateReadsDiscoveryEnvelope(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		_, _ = fmt.Fprintf(w, `{"ok":true,"data":{"cli_versions":{"%s":{"version":"2.0.0","sha256":"%s"}}}}`, platform, strings.Repeat("a", 64))
+		_, _ = fmt.Fprintf(w, `{"ok":true,"data":{"name":"anime","cli_versions":{"%s":{"version":"2.0.0","sha256":"%s"}}}}`, platform, strings.Repeat("a", 64))
 	}))
 	defer server.Close()
 	update, err := checkCLIUpdate(server.URL, "2s", "en")
@@ -70,7 +70,7 @@ func TestCheckCLIUpdateMarksMinimumVersionAsForced(t *testing.T) {
 	defer func() { Version = oldVersion }()
 	platform := runtime.GOOS + "-" + runtime.GOARCH
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = fmt.Fprintf(w, `{"ok":true,"data":{"cli_versions":{"%s":{"version":"2.0.0","sha256":"%s"}},"cli_min_version":"1.5.0"}}`, platform, strings.Repeat("a", 64))
+		_, _ = fmt.Fprintf(w, `{"ok":true,"data":{"name":"anime","cli_versions":{"%s":{"version":"2.0.0","sha256":"%s"}},"cli_min_version":"1.5.0"}}`, platform, strings.Repeat("a", 64))
 	}))
 	defer server.Close()
 	update, err := checkCLIUpdate(server.URL, "2s", "en")
@@ -84,10 +84,11 @@ func TestCheckCLIUpdateMarksMinimumVersionAsForced(t *testing.T) {
 
 func TestPromptForServerURLTestsAndReturnsConfiguredURL(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/server/healthz" {
+		if r.URL.Path != "/api/autodiscover" {
 			http.NotFound(w, r)
 			return
 		}
+		_, _ = fmt.Fprintln(w, `{"ok":true,"data":{"name":"anime"}}`)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()

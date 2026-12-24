@@ -2,8 +2,6 @@ package geoip
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -20,22 +18,29 @@ import (
 
 const (
 	latestURL       = "https://github.com/sapics/ip-location-db/releases/download/latest/"
-	checksumURL     = "https://github.com/sapics/ip-location-db/releases/download/checksum/"
 	maxDatabaseSize = 1 << 30
+	geoIPMaxAge     = 21 * 24 * time.Hour
 )
 
-type databaseSpec struct{ name string }
+type databaseSpec struct {
+	id           string
+	name         string
+	databaseType string
+	probeIP      string
+}
 
 var databases = []databaseSpec{
-	{name: "iptoasn-asn.mmdb"},
-	{name: "iptoasn-country.mmdb"},
-	{name: "dbip-city-ipv4.mmdb"},
-	{name: "dbip-city-ipv6.mmdb"},
+	{id: "asn", name: "origin-asn.mmdb", databaseType: "ASN (compat=GeoLite2-ASN)", probeIP: "8.8.8.8"},
+	{id: "country", name: "user-country.mmdb", databaseType: "Country (compat=GeoLite2-Country)", probeIP: "8.8.8.8"},
+	{id: "city_ipv4", name: "dbip-city-ipv4.mmdb", databaseType: "city ipv4", probeIP: "8.8.8.8"},
+	{id: "city_ipv6", name: "dbip-city-ipv6.mmdb", databaseType: "city ipv6", probeIP: "2001:4860:4860::8888"},
 }
 
 // CountryRecord matches the ip-location-db country database fields.
 type CountryRecord struct {
-	CountryCode string `maxminddb:"country_code"`
+	Country struct {
+		ISOCode string `maxminddb:"iso_code"`
+	} `maxminddb:"country"`
 }
 
 // ASNRecord matches the ip-location-db ASN database fields.
@@ -56,12 +61,12 @@ type CityRecord struct {
 	Timezone    string  `maxminddb:"timezone"`
 }
 
-// Manager loads local ip-location-db readers and updates them from the
-// checksum-verified upstream release assets.
+// Manager loads local ip-location-db readers and updates them from upstream release assets.
 type Manager struct {
 	mu                         sync.RWMutex
 	directory                  string
 	client                     *http.Client
+	health                     map[string]string
 	asn, country, city4, city6 *maxminddb.Reader
 }
 
@@ -77,10 +82,11 @@ func (m *Manager) Load() error {
 	defer m.mu.Unlock()
 	readers, openErrors := openDatabaseSet(m.directory, false)
 	closeReaders(m.asn, m.country, m.city4, m.city6)
-	m.asn = readers["iptoasn-asn.mmdb"]
-	m.country = readers["iptoasn-country.mmdb"]
+	m.asn = readers["origin-asn.mmdb"]
+	m.country = readers["user-country.mmdb"]
 	m.city4 = readers["dbip-city-ipv4.mmdb"]
 	m.city6 = readers["dbip-city-ipv6.mmdb"]
+	m.health = datasetStatuses(m.directory, readers, time.Now())
 	if len(openErrors) > 0 {
 		return fmt.Errorf("open GeoIP databases: %s", strings.Join(openErrors, "; "))
 	}
@@ -99,21 +105,100 @@ func openDatabaseSet(directory string, requireAll bool) (map[string]*maxminddb.R
 			}
 			continue
 		}
+		if err := validateDatabase(reader, spec.name); err != nil {
+			openErrors = append(openErrors, spec.name+": invalid database")
+			_ = reader.Close()
+			continue
+		}
 		readers[spec.name] = reader
 	}
-	if readers["iptoasn-country.mmdb"] == nil {
-		openErrors = append(openErrors, "country database is unavailable")
-	}
 	if requireAll && len(openErrors) > 0 {
-		closeReaders(readers["iptoasn-asn.mmdb"], readers["iptoasn-country.mmdb"], readers["dbip-city-ipv4.mmdb"], readers["dbip-city-ipv6.mmdb"])
+		closeReaders(readers["origin-asn.mmdb"], readers["user-country.mmdb"], readers["dbip-city-ipv4.mmdb"], readers["dbip-city-ipv6.mmdb"])
 		return nil, openErrors
 	}
 	return readers, openErrors
 }
 
+func validateDatabase(reader *maxminddb.Reader, filename string) error {
+	var spec databaseSpec
+	for _, candidate := range databases {
+		if candidate.name == filename {
+			spec = candidate
+			break
+		}
+	}
+	if spec.name == "" {
+		return errors.New("unknown GeoIP database")
+	}
+	metadata := reader.Metadata
+	now := uint(time.Now().Unix())
+	if metadata.DatabaseType != spec.databaseType || metadata.BuildEpoch == 0 || metadata.BuildEpoch > now+24*60*60 || metadata.NodeCount == 0 || metadata.RecordSize < 24 || metadata.RecordSize > 32 {
+		return errors.New("invalid GeoIP database metadata")
+	}
+	var record map[string]interface{}
+	if err := reader.Lookup(net.ParseIP(spec.probeIP), &record); err != nil {
+		return errors.New("GeoIP database probe failed")
+	}
+	return nil
+}
+
+func writeFreshnessMarker(directory, id string, updated time.Time) error {
+	marker := id + ".last_updated"
+	return os.WriteFile(filepath.Join(directory, marker), []byte(updated.UTC().Format(time.RFC3339)+"\n"), 0600)
+}
+
+func datasetStatuses(directory string, readers map[string]*maxminddb.Reader, now time.Time) map[string]string {
+	statuses := make(map[string]string, len(databases))
+	for _, spec := range databases {
+		key := "geoip_" + spec.id
+		if readers[spec.name] == nil {
+			statuses[key] = "degraded"
+			continue
+		}
+		stamp, err := os.ReadFile(filepath.Join(directory, spec.id+".last_updated"))
+		updated, parseErr := time.Parse(time.RFC3339, strings.TrimSpace(string(stamp)))
+		if err != nil || parseErr != nil || updated.After(now.Add(time.Minute)) || now.Sub(updated) > geoIPMaxAge {
+			statuses[key] = "degraded"
+			continue
+		}
+		statuses[key] = "ok"
+	}
+	return statuses
+}
+
+// HealthStatuses returns public-safe health states for each GeoIP database.
+func (m *Manager) HealthStatuses() map[string]string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	readers := map[string]*maxminddb.Reader{
+		"origin-asn.mmdb":     m.asn,
+		"user-country.mmdb":   m.country,
+		"dbip-city-ipv4.mmdb": m.city4,
+		"dbip-city-ipv6.mmdb": m.city6,
+	}
+	statuses := datasetStatuses(m.directory, readers, time.Now())
+	for key, status := range statuses {
+		if status == "ok" && m.health[key] == "degraded" {
+			statuses[key] = "degraded"
+		}
+	}
+	return statuses
+}
+
 // Update downloads and validates the complete database set before swapping the
 // live directory, keeping the previous set active if any step fails.
 func (m *Manager) Update(ctx context.Context) error {
+	updated := false
+	defer func() {
+		if !updated {
+			m.mu.Lock()
+			m.health = make(map[string]string, len(databases))
+			for _, spec := range databases {
+				m.health["geoip_"+spec.id] = "degraded"
+			}
+			m.mu.Unlock()
+		}
+	}()
 	parent := filepath.Dir(m.directory)
 	if err := os.MkdirAll(parent, 0700); err != nil {
 		return fmt.Errorf("create GeoIP parent directory: %w", err)
@@ -130,35 +215,26 @@ func (m *Manager) Update(ctx context.Context) error {
 		if err := m.stageDatabase(ctx, stage, spec.name); err != nil {
 			return err
 		}
+		if err := writeFreshnessMarker(stage, spec.id, time.Now()); err != nil {
+			return err
+		}
 	}
 	readers, openErrors := openDatabaseSet(stage, true)
 	if len(openErrors) > 0 {
 		return fmt.Errorf("validate staged GeoIP set: %s", strings.Join(openErrors, "; "))
 	}
-	closeReaders(readers["iptoasn-asn.mmdb"], readers["iptoasn-country.mmdb"], readers["dbip-city-ipv4.mmdb"], readers["dbip-city-ipv6.mmdb"])
-	return m.swapDatabaseSet(stage)
+	closeReaders(readers["origin-asn.mmdb"], readers["user-country.mmdb"], readers["dbip-city-ipv4.mmdb"], readers["dbip-city-ipv6.mmdb"])
+	if err := m.swapDatabaseSet(stage); err != nil {
+		return err
+	}
+	updated = true
+	return nil
 }
 
 func (m *Manager) stageDatabase(ctx context.Context, stage, filename string) error {
-	checksum, err := m.fetch(ctx, checksumURL+filename+".sha256", 4096)
-	if err != nil {
-		return fmt.Errorf("fetch %s checksum: %w", filename, err)
-	}
-	fields := strings.Fields(string(checksum))
-	if len(fields) == 0 || len(fields[0]) != sha256.Size*2 {
-		return fmt.Errorf("invalid checksum for %s", filename)
-	}
-	want, err := hex.DecodeString(fields[0])
-	if err != nil {
-		return fmt.Errorf("invalid checksum for %s", filename)
-	}
 	contents, err := m.fetch(ctx, latestURL+filename, maxDatabaseSize)
 	if err != nil {
 		return fmt.Errorf("download %s: %w", filename, err)
-	}
-	actual := sha256.Sum256(contents)
-	if !equalBytes(actual[:], want) {
-		return fmt.Errorf("checksum mismatch for %s", filename)
 	}
 	temp, err := os.OpenFile(filepath.Join(stage, filename), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
@@ -182,6 +258,10 @@ func (m *Manager) stageDatabase(ctx context.Context, stage, filename string) err
 	reader, err := maxminddb.Open(filepath.Join(stage, filename))
 	if err != nil {
 		return fmt.Errorf("validate staged GeoIP database: %w", err)
+	}
+	if err := validateDatabase(reader, filename); err != nil {
+		_ = reader.Close()
+		return err
 	}
 	if err := reader.Close(); err != nil {
 		return err
@@ -237,7 +317,7 @@ func (m *Manager) swapDatabaseSet(stage string) error {
 	}
 	readers, openErrors := openDatabaseSet(m.directory, true)
 	if len(openErrors) > 0 {
-		closeReaders(readers["iptoasn-asn.mmdb"], readers["iptoasn-country.mmdb"], readers["dbip-city-ipv4.mmdb"], readers["dbip-city-ipv6.mmdb"])
+		closeReaders(readers["origin-asn.mmdb"], readers["user-country.mmdb"], readers["dbip-city-ipv4.mmdb"], readers["dbip-city-ipv6.mmdb"])
 		if removeErr := os.RemoveAll(m.directory); removeErr != nil {
 			return fmt.Errorf("remove invalid published GeoIP set: %w", removeErr)
 		}
@@ -251,10 +331,11 @@ func (m *Manager) swapDatabaseSet(stage string) error {
 		}
 		return fmt.Errorf("open new GeoIP set: %s", strings.Join(openErrors, "; "))
 	}
-	m.asn = readers["iptoasn-asn.mmdb"]
-	m.country = readers["iptoasn-country.mmdb"]
+	m.asn = readers["origin-asn.mmdb"]
+	m.country = readers["user-country.mmdb"]
 	m.city4 = readers["dbip-city-ipv4.mmdb"]
 	m.city6 = readers["dbip-city-ipv6.mmdb"]
+	m.health = datasetStatuses(m.directory, readers, time.Now())
 	if existed {
 		if err := os.RemoveAll(backup); err != nil {
 			return fmt.Errorf("GeoIP set was updated but previous set cleanup failed: %w", err)
@@ -265,10 +346,11 @@ func (m *Manager) swapDatabaseSet(stage string) error {
 
 func (m *Manager) restoreReadersAfterFailedSwap() error {
 	readers, openErrors := openDatabaseSet(m.directory, false)
-	m.asn = readers["iptoasn-asn.mmdb"]
-	m.country = readers["iptoasn-country.mmdb"]
+	m.asn = readers["origin-asn.mmdb"]
+	m.country = readers["user-country.mmdb"]
 	m.city4 = readers["dbip-city-ipv4.mmdb"]
 	m.city6 = readers["dbip-city-ipv6.mmdb"]
+	m.health = datasetStatuses(m.directory, readers, time.Now())
 	if len(openErrors) > 0 {
 		return fmt.Errorf("%s", strings.Join(openErrors, "; "))
 	}
@@ -312,22 +394,28 @@ func (m *Manager) fetch(ctx context.Context, target string, limit int64) ([]byte
 // Country returns the ISO alpha-2 country code. Internal IP addresses are
 // deliberately not looked up; unavailable data returns an empty code.
 func (m *Manager) Country(ip net.IP) string {
+	country, _ := m.CountryResult(ip)
+	return country
+}
+
+// CountryResult distinguishes an unlocated public address from unavailable data.
+func (m *Manager) CountryResult(ip net.IP) (string, bool) {
 	if !publicIP(ip) {
-		return ""
+		return "", false
 	}
 	m.mu.RLock()
 	reader := m.country
 	if reader == nil {
 		m.mu.RUnlock()
-		return ""
+		return "", false
 	}
 	var result CountryRecord
 	err := reader.Lookup(ip, &result)
 	m.mu.RUnlock()
 	if err != nil {
-		return ""
+		return "", false
 	}
-	return strings.ToUpper(result.CountryCode)
+	return strings.ToUpper(result.Country.ISOCode), true
 }
 
 // ASN returns the upstream autonomous system number and organization name.
@@ -408,15 +496,4 @@ func closeReaders(readers ...*maxminddb.Reader) {
 			_ = reader.Close()
 		}
 	}
-}
-
-func equalBytes(left, right []byte) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	var result byte
-	for index := range left {
-		result |= left[index] ^ right[index]
-	}
-	return result == 0
 }

@@ -28,6 +28,7 @@ import (
 // Config contains I2P settings accepted under server.i2p.
 type Config struct {
 	Enabled          bool   `yaml:"enabled" json:"enabled"`
+	Expose           bool   `yaml:"expose" json:"expose"`
 	Binary           string `yaml:"binary" json:"binary"`
 	SAMAddress       string `yaml:"sam_address" json:"sam_address"`
 	VirtualPort      int    `yaml:"virtual_port" json:"virtual_port"`
@@ -276,6 +277,17 @@ func (m *Manager) Status() Status { m.mu.RLock(); defer m.mu.RUnlock(); return m
 
 // UpdateConfig applies new provider settings and rebuilds the eepsite.
 func (m *Manager) UpdateConfig(cfg Config) error {
+	return m.UpdateConfigContext(m.ctx, cfg)
+}
+
+// UpdateConfigContext applies settings and bounds provider startup by ctx.
+func (m *Manager) UpdateConfigContext(ctx context.Context, cfg Config) error {
+	if ctx == nil {
+		return errors.New("I2P update context is required")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := cfg.Validate(); err != nil && cfg.Enabled {
 		return err
 	}
@@ -301,15 +313,20 @@ func (m *Manager) UpdateConfig(cfg Config) error {
 	if !cfg.Enabled {
 		return nil
 	}
-	return m.start(m.ctx)
+	return m.start(ctx)
 }
 
 // Restart reuses the current settings and provider policy.
 func (m *Manager) Restart() error {
+	return m.RestartContext(m.ctx)
+}
+
+// RestartContext restores the I2P provider within ctx.
+func (m *Manager) RestartContext(ctx context.Context) error {
 	m.mu.RLock()
 	cfg := m.cfg
 	m.mu.RUnlock()
-	return m.UpdateConfig(cfg)
+	return m.UpdateConfigContext(ctx, cfg)
 }
 
 // RegenerateAddress removes the destination identity and creates a new one.

@@ -14,12 +14,19 @@ import (
 )
 
 func (s *Server) UpdateBlocklists() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	return s.UpdateBlocklistsContext(ctx)
+}
+
+// UpdateBlocklistsContext refreshes sources within the scheduler deadline.
+func (s *Server) UpdateBlocklistsContext(ctx context.Context) error {
 	if s.blocklists == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
-	return s.blocklists.Update(ctx)
+	err := s.blocklists.Update(ctx)
+	s.RefreshHealth()
+	return err
 }
 
 func (s *Server) blocklistStatuses() []blocklist.SourceStatus {

@@ -74,6 +74,23 @@ type Server struct {
 	blocklists             *blocklist.Manager
 	trustedProxies         *trustedProxyResolver
 	securityDataDir        string
+	dataDir                string
+	cacheDir               string
+	logsDir                string
+	backupDir              string
+	maintenanceStatePath   string
+	maintenanceRestarted   bool
+	healthMu               sync.RWMutex
+	health                 coreHealthChecks
+	restartMu              sync.RWMutex
+	restartReasons         []string
+	maintenance            atomic.Bool
+	shuttingDown           atomic.Bool
+	maintenanceMu          sync.RWMutex
+	maintenanceInfo        healthMaintenance
+	degradedReasons        []string
+	healthRegistryMu       sync.RWMutex
+	healthRegistry         datasetHealthRegistry
 	trivyDataEnabled       bool
 	sslManager             *sslmanager.Manager
 	torManager             *tormanager.Manager
@@ -104,6 +121,13 @@ type Server struct {
 	notificationRegistries []*notifications.Registry
 	emailTransport         *notifications.SMTPTransport
 	pendingStartupEvents   []notifications.Event
+	schedulerFailureMu     sync.Mutex
+	schedulerFailures      map[string]scheduledFailureState
+}
+
+type scheduledFailureState struct {
+	consecutive uint64
+	lastEmail   time.Time
 }
 
 // ServeHTTP holds a read lock for the complete request, so config reloads wait
@@ -143,7 +167,9 @@ func (s *Server) ReloadConfig(next *config.Config) error {
 		next.Server.Database = previous.Server.Database
 		next.Server.Daemonize = previous.Server.Daemonize
 		next.Server.PIDFile = previous.Server.PIDFile
+		torExpose := next.Server.Tor.Expose
 		next.Server.Tor = previous.Server.Tor
+		next.Server.Tor.Expose = torExpose
 	}
 	configDir := next.ConfigDir
 	if configDir == "" {
@@ -166,12 +192,9 @@ func (s *Server) ReloadConfig(next *config.Config) error {
 		nextMetrics = servermetrics.New(Version, CommitID, BuildDate, s.startTime, next.Server.Metrics.Loki.MaxEntries, dataDir, s.animeService.GetTotalQuotes())
 		nextMetrics.Configure(bool(next.Server.Metrics.IncludeSystem), bool(next.Server.Metrics.IncludeRuntime))
 	}
-	var nextGeoIP *geoipdb.Manager
-	if next.Server.GeoIP.Enabled {
-		nextGeoIP = geoipdb.New(filepath.Join(securityDir, "geoip"))
-		if err := nextGeoIP.Load(); err != nil {
-			log.Printf("GeoIP databases unavailable after configuration reload; requests will fail open: %v", err)
-		}
+	nextGeoIP := geoipdb.New(filepath.Join(securityDir, "geoip"))
+	if err := nextGeoIP.Load(); err != nil {
+		log.Printf("GeoIP databases unavailable after configuration reload; requests will fail open: %v", err)
 	}
 	manager, err := blocklist.NewManager(filepath.Join(securityDir, "blocklists"), next.Server.Security.Blocklists)
 	if err != nil {
@@ -180,6 +203,11 @@ func (s *Server) ReloadConfig(next *config.Config) error {
 	// Commit the new configuration only after every fallible manager setup has
 	// succeeded, so callers can safely retain the current snapshot on failure.
 	s.cfg = next
+	degradedReasons := append([]string(nil), next.DegradedReasons...)
+	if !validOperatorTokenFormat(next.Server.Token) {
+		degradedReasons = append(degradedReasons, "server_token_invalid")
+	}
+	s.SetDegradedReasons(degradedReasons)
 	previousCacheClient := s.cacheClient
 	s.cacheClient = nextCacheClient
 	s.cacheDegraded.Store(false)
@@ -189,10 +217,12 @@ func (s *Server) ReloadConfig(next *config.Config) error {
 	}
 	s.trustedProxies = newTrustedProxyResolver(next.Server.TrustedProxies, next.Server.Address)
 	s.securityDataDir = securityDir
+	s.dataDir = dataDir
 	s.trivyDataEnabled = next.Data.Trivy.Enabled
 	s.metrics = nextMetrics
 	s.geoIP = nextGeoIP
 	s.blocklists = manager
+	s.registerDatasetHealthChecks()
 	defaultLanguage := next.Server.I18n.DefaultLanguage
 	if defaultLanguage == "" {
 		defaultLanguage = "en"
@@ -215,6 +245,7 @@ func (s *Server) ReloadConfig(next *config.Config) error {
 	} else {
 		s.configureNotificationDispatcher()
 	}
+	s.RefreshHealth()
 	return nil
 }
 
@@ -234,19 +265,23 @@ func NewServer(animeService *anime.Service, cfg *config.Config, port, address st
 		return nil, fmt.Errorf("failed to initialize installation secret: %w", err)
 	}
 	s := &Server{
-		router:         mux.NewRouter(),
-		animeService:   animeService,
-		cfg:            cfg,
-		trustedProxies: newTrustedProxyResolver(cfg.Server.TrustedProxies, address),
-		port:           port,
-		address:        address,
-		startTime:      time.Now(),
-		updateClient:   updater.NewClient(),
-		cliUpdates:     &cliUpdateCache{},
-		debugEnabled:   mode.ShouldShowDebugEndpoints(),
-		requestStats:   &requestStats{},
-		csrfKey:        csrfKey,
-		contactNonces:  make(map[string]time.Time),
+		router:          mux.NewRouter(),
+		animeService:    animeService,
+		cfg:             cfg,
+		trustedProxies:  newTrustedProxyResolver(cfg.Server.TrustedProxies, address),
+		port:            port,
+		address:         address,
+		startTime:       time.Now(),
+		updateClient:    updater.NewClient(),
+		cliUpdates:      &cliUpdateCache{},
+		debugEnabled:    mode.ShouldShowDebugEndpoints(),
+		requestStats:    &requestStats{},
+		csrfKey:         csrfKey,
+		contactNonces:   make(map[string]time.Time),
+		degradedReasons: append([]string(nil), cfg.DegradedReasons...),
+	}
+	if !validOperatorTokenFormat(cfg.Server.Token) {
+		s.degradedReasons = append(s.degradedReasons, "server_token_invalid")
 	}
 	configDir := cfg.ConfigDir
 	if configDir == "" {
@@ -261,6 +296,22 @@ func NewServer(animeService *anime.Service, cfg *config.Config, port, address st
 	dataDir := cfg.DataDir
 	if dataDir == "" {
 		dataDir = paths.ResolveDefaultDirectories("anime").Data
+	}
+	s.dataDir = dataDir
+	s.maintenanceStatePath = filepath.Join(dataDir, ".maintenance-state.json")
+	s.restoreMaintenanceState()
+	directories := paths.ResolveDefaultDirectories("anime")
+	s.cacheDir = cfg.CommandLine.CacheDir
+	if s.cacheDir == "" {
+		s.cacheDir = directories.Cache
+	}
+	s.logsDir = cfg.CommandLine.LogsDir
+	if s.logsDir == "" {
+		s.logsDir = directories.Logs
+	}
+	s.backupDir = cfg.CommandLine.BackupDir
+	if s.backupDir == "" {
+		s.backupDir = directories.Backup
 	}
 	securityDir := strings.ReplaceAll(cfg.Data.SecurityDir, "{data_dir}", dataDir)
 	if strings.TrimSpace(cfg.Data.SecurityDir) == "" {
@@ -291,11 +342,9 @@ func NewServer(animeService *anime.Service, cfg *config.Config, port, address st
 		s.metrics = servermetrics.New(Version, CommitID, BuildDate, s.startTime, maxEntries, cfg.DataDir, animeService.GetTotalQuotes())
 		s.metrics.Configure(bool(cfg.Server.Metrics.IncludeSystem), bool(cfg.Server.Metrics.IncludeRuntime))
 	}
-	if cfg.Server.GeoIP.Enabled {
-		s.geoIP = geoipdb.New(filepath.Join(securityDir, "geoip"))
-		if err := s.geoIP.Load(); err != nil {
-			log.Printf("GeoIP databases unavailable; requests will fail open: %v", err)
-		}
+	s.geoIP = geoipdb.New(filepath.Join(securityDir, "geoip"))
+	if err := s.geoIP.Load(); err != nil {
+		log.Printf("GeoIP databases unavailable; requests will fail open: %v", err)
 	}
 	blocklistDir := filepath.Join(securityDir, "blocklists")
 	if manager, err := blocklist.NewManager(blocklistDir, cfg.Server.Security.Blocklists); err != nil {
@@ -303,6 +352,7 @@ func NewServer(animeService *anime.Service, cfg *config.Config, port, address st
 	} else {
 		s.blocklists = manager
 	}
+	s.registerDatasetHealthChecks()
 	if len(databases) > 0 {
 		s.database = databases[0]
 		if s.database != nil && s.database.SQL != nil {
@@ -326,6 +376,7 @@ func NewServer(animeService *anime.Service, cfg *config.Config, port, address st
 	}
 	s.installationSecret = installationSecret
 	s.csrfKey = csrfKey
+	s.RefreshHealth()
 
 	s.setupRoutes()
 	return s, nil
@@ -349,6 +400,7 @@ func (s *Server) setupRoutes() {
 	s.router.Use(requestSizeLimitMiddleware)  // Request size limits
 	s.router.Use(throttleMiddleware(maxConcurrentRequests, s.renderStatusError))
 	s.router.Use(s.configuredRateLimit())
+	s.router.Use(s.maintenanceMiddleware)
 	if s.blocklists != nil {
 		s.router.Use(s.blocklistMiddleware)
 	}
@@ -363,6 +415,9 @@ func (s *Server) setupRoutes() {
 	// Static files (CSS, JS, images)
 	s.router.PathPrefix("/assets/").HandlerFunc(s.handleConfigAsset).Methods("GET", "HEAD")
 	s.router.PathPrefix("/locales/").HandlerFunc(s.handleLocaleJSON).Methods("GET")
+	s.router.HandleFunc("/static/css/runtime.css", s.handleRuntimeCSS).Methods("GET", "HEAD")
+	s.router.HandleFunc("/static/css/swagger-theme.css", s.handleThemeCSS).Methods("GET", "HEAD")
+	s.router.HandleFunc("/static/css/graphql-theme.css", s.handleThemeCSS).Methods("GET", "HEAD")
 	s.router.PathPrefix("/static/").HandlerFunc(s.handleStatic).Methods("GET", "HEAD")
 
 	// Special files (PWA, robots, security)
@@ -394,6 +449,7 @@ func (s *Server) setupRoutes() {
 	s.router.PathPrefix("/server/preferences/token/").HandlerFunc(s.handleTokenWebAction).Methods("POST")
 	s.router.PathPrefix("/server/preferences/tokens/").HandlerFunc(s.handleTokenWebAction).Methods("POST")
 	s.router.HandleFunc("/server/consent", s.handleConsent).Methods("POST")
+	s.router.HandleFunc("/server/announcements/dismiss", s.handleAnnouncementDismiss).Methods(http.MethodPost)
 	s.router.HandleFunc("/server/preferences/sync", s.handlePreferencesSync).Methods("GET", "POST")
 	s.router.HandleFunc("/server/preferences/sync/import", s.importPreferences).Methods("GET")
 	s.router.HandleFunc("/server/security", s.handleSecurityPage).Methods("GET")
@@ -409,12 +465,10 @@ func (s *Server) setupRoutes() {
 	}).Methods("GET")
 	s.router.HandleFunc("/server/docs/swagger", s.handleSwaggerUI).Methods("GET")
 	s.router.HandleFunc("/server/docs/graphql", s.handleGraphQLUI).Methods("GET")
-	s.router.HandleFunc("/graphql", s.handleGraphQL).Methods("GET", "POST")
 
 	// API roots and aliases are read-only and use the same API rate limit as versioned routes.
 	s.router.HandleFunc("/api/autodiscover", s.handleAutodiscover).Methods("GET")
 	s.router.HandleFunc("/api/v1", s.handleAPIRoot).Methods("GET")
-	s.router.HandleFunc("/api", s.handleAPIRoot).Methods("GET")
 
 	// API v1 routes (public read-only API) with API-specific rate limiting.
 	api := s.router.PathPrefix("/api/v1").Subrouter()
@@ -452,8 +506,6 @@ func (s *Server) setupRoutes() {
 	if s.debugEnabled {
 		debugHandler := s.operatorAuthMiddleware(s.debugMux())
 		s.router.PathPrefix("/debug/").Handler(debugHandler)
-		s.router.PathPrefix("/api/debug/").Handler(http.StripPrefix("/api", debugHandler))
-		s.router.PathPrefix("/api/v1/debug/").Handler(http.StripPrefix("/api/v1", debugHandler))
 	}
 
 	// Text format endpoints (.txt extension)
@@ -833,14 +885,16 @@ func (s *Server) handleServiceWorker(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sw := strings.NewReplacer("__STAMP__", assetStamp(), "__APP__", "anime").Replace(`const CACHE_VERSION = '__STAMP__';
+	sw := strings.NewReplacer("__STAMP__", assetStamp(), "__RUNTIME_STAMP__", s.runtimeCSSStamp(), "__APP__", "anime").Replace(`const CACHE_VERSION = '__STAMP__';
 const CACHE_PREFIX = '__APP__-cache-';
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 const PROFILE_CACHE = CACHE_PREFIX + 'profiles-' + CACHE_VERSION;
 const STRINGS_CACHE = '__APP__-offline-strings';
 const NAV_TIMEOUT_MS = 8000;
 const PRECACHE_ASSETS = [
-  '/static/css/main.css?v=__STAMP__',
+  '/static/css/common.css?v=__STAMP__',
+  '/static/css/components.css?v=__STAMP__',
+  '/static/css/public.css?v=__STAMP__',
   '/static/js/main.js?v=__STAMP__',
   '/static/icons/icon-192.png?v=__STAMP__',
   '/static/icons/icon-512.png?v=__STAMP__'
@@ -915,7 +969,7 @@ self.addEventListener('fetch', event => {
   const request = event.request;
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/api/') || url.pathname === '/graphql' || url.pathname === '/mcp') return;
+  if (url.pathname.startsWith('/api/') || url.pathname === '/mcp') return;
 
   if (request.mode === 'navigate') {
     event.respondWith(withTimeout(fetch(request), NAV_TIMEOUT_MS)
@@ -989,7 +1043,10 @@ async function offlineFallbackResponse(profile) {
   }
   const body = '<!doctype html><html lang="' + escapeHTML(strings.lang) + '" dir="' + escapeHTML(strings.dir) + '">' +
     '<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
-    '<link rel="stylesheet" href="/static/css/main.css?v=__STAMP__"><title>' + escapeHTML(strings.title) + '</title></head>' +
+    '<link rel="stylesheet" href="/static/css/common.css?v=__STAMP__">' +
+    '<link rel="stylesheet" href="/static/css/runtime.css?v=__RUNTIME_STAMP__">' +
+    '<link rel="stylesheet" href="/static/css/components.css?v=__STAMP__">' +
+    '<link rel="stylesheet" href="/static/css/public.css?v=__STAMP__"><title>' + escapeHTML(strings.title) + '</title></head>' +
     '<body><main class="container container-sm"><section class="section-card"><h1>' + escapeHTML(strings.heading) + '</h1>' +
     '<p>' + escapeHTML(strings.message) + '</p></section></main></body></html>';
   return new Response(body, { status: 503, statusText: 'Service Unavailable', headers: { 'Content-Type': 'text/html; charset=utf-8' } });
@@ -1012,30 +1069,67 @@ func (s *Server) setVersionedDocumentHeaders(w http.ResponseWriter, r *http.Requ
 
 // handleHealthz returns a simple health check response
 func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
-	status, httpStatus := "unhealthy", http.StatusServiceUnavailable
-	databaseStatus := s.checkDatabase(r)
-	cacheStatus := s.checkCache(r.Context())
-	if databaseStatus == "ok" {
-		status, httpStatus = "healthy", http.StatusOK
+	if wantsJSON(r) {
+		s.handleHealth(w, r)
+		return
 	}
-	if databaseStatus == "ok" && cacheStatus != "ok" {
-		status = "degraded"
+	if prefersPlainText(r.Header.Get("Accept")) || plainTextHealthClient(r.UserAgent()) {
+		s.handleHealthFrontendText(w, r)
+		return
 	}
-	torEnabled, torRunning, torStatus, torHostname, i2pStatus := s.overlayHealth()
-	requestsTotal, requests24h := int64(0), int64(0)
-	if s.requestStats != nil {
-		requestsTotal, requests24h = s.requestStats.snapshot(time.Now())
-	}
+	coreChecks := s.cachedCoreHealth()
+	databaseStatus, cacheStatus := coreChecks.database, coreChecks.cache
+	status, httpStatus := healthStatusFromSnapshot(coreChecks)
+	projectName, projectTagline, projectDescription := s.healthProjectInfo()
 	data := map[string]interface{}{
 		"Title": "Service health", "Description": "Current health status for the Anime Quotes service.",
+		"ProjectName": projectName, "ProjectTagline": projectTagline, "ProjectDescription": projectDescription,
 		"ContentTemplate": "health-content", "Page": "healthz", "Version": Version,
 		"TotalQuotes": s.animeService.GetTotalQuotes(), "StartedAt": s.startTime.UTC().Format(time.RFC3339), "HealthStatus": status,
-		"GoVersion": runtime.Version(), "CommitID": CommitID, "BuildDate": BuildDate, "Uptime": time.Since(s.startTime).String(),
-		"Mode": mode.GetCurrentAppMode(), "Timestamp": time.Now().UTC().Format(time.RFC3339), "DatabaseStatus": databaseStatus,
-		"TorEnabled": torEnabled, "TorRunning": torRunning, "TorStatus": torStatus, "TorHostname": torHostname,
-		"I2PStatus": i2pStatus.HealthStatus, "I2PState": i2pStatus.State, "I2PEnabled": i2pStatus.Enabled, "I2PRunning": i2pStatus.Running, "I2PHostname": i2pStatus.Hostname, "I2PProvider": i2pStatus.Provider, "GeoIPEnabled": s.cfg.Server.GeoIP.Enabled, "CacheStatus": cacheStatus, "DiskStatus": "ok", "SchedulerStatus": "ok",
-		"RequestsTotal": requestsTotal, "Requests24h": requests24h, "ActiveConnections": s.activeConns.Load(),
+		"PendingRestart": coreChecks.pendingRestart, "RestartReasons": append([]string(nil), coreChecks.restartReasons...), "Maintenance": coreChecks.maintenance,
+		"MaintenanceInfo":               coreChecks.maintenanceInfo,
+		"MaintenanceSinceDisplay":       s.humanHealthTimestamp(r, coreChecks.maintenanceInfo.Since.Format(time.RFC3339), s.resolvedLanguage(r)),
+		"MaintenanceLastAttemptDisplay": s.healthTimePointerDisplay(r, coreChecks.maintenanceInfo.SelfHealing.LastAttempt, s.resolvedLanguage(r)),
+		"MaintenanceNextAttemptDisplay": s.healthTimePointerDisplay(r, coreChecks.maintenanceInfo.SelfHealing.NextAttempt, s.resolvedLanguage(r)),
+		"GoVersion":                     runtime.Version(), "CommitID": CommitID, "BuildDate": BuildDate, "BuildDateDisplay": s.humanHealthTimestamp(r, BuildDate, s.resolvedLanguage(r)), "Uptime": coreChecks.uptime, "UptimeDisplay": humanHealthUptime(coreChecks.uptime, s.resolvedLanguage(r)),
+		"Mode": coreChecks.mode, "DBType": coreChecks.databaseType, "DBLocality": coreChecks.databaseLocality,
+		"Timestamp": coreChecks.timestamp.Format(time.RFC3339), "DatabaseStatus": databaseStatus,
+		"TimestampDisplay": s.humanHealthTimestamp(r, coreChecks.timestamp.Format(time.RFC3339), s.resolvedLanguage(r)),
+		"HealthTorEnabled": coreChecks.torEnabled, "HealthTorRunning": coreChecks.torRunning, "TorState": coreChecks.torState, "TorStatus": coreChecks.torStatus, "TorHostname": coreChecks.torHostname,
+		"I2PStatus": coreChecks.i2pStatus, "I2PState": coreChecks.i2pState, "HealthI2PEnabled": coreChecks.i2pEnabled, "HealthI2PRunning": coreChecks.i2pRunning, "I2PHostname": coreChecks.i2pHostname, "I2PProvider": coreChecks.i2pProvider, "CacheStatus": cacheStatus, "DiskStatus": coreChecks.disk, "SchedulerStatus": coreChecks.scheduler,
+		"RequestsTotal": coreChecks.requestsTotal, "RequestsTotalDisplay": formatHealthCount(coreChecks.requestsTotal),
+		"Requests24h": coreChecks.requests24h, "Requests24hDisplay": formatHealthCount(coreChecks.requests24h),
+		"ActiveConnections": s.activeConns.Load(), "ActiveConnectionsDisplay": formatHealthCount(s.activeConns.Load()), "CacheFallback": coreChecks.cacheFallback,
+		"CoreChecks": healthCoreRows(coreChecks),
 	}
+	datasetChecks := make([]map[string]string, 0, len(coreChecks.datasets))
+	healthLanguage := s.resolvedLanguage(r)
+	for _, key := range coreChecks.datasetOrder {
+		check := coreChecks.datasets[key]
+		if check == "" {
+			continue
+		}
+		row := map[string]string{"Key": key, "Status": check, "LabelKey": "health.check." + key}
+		if strings.HasPrefix(key, "blocklist_") {
+			row["LabelKey"] = "health.check_kind.blocklist"
+			row["ID"] = strings.TrimPrefix(key, "blocklist_")
+			row["Placeholder"] = "id"
+		} else if i18n.Translate(healthLanguage, row["LabelKey"]) == row["LabelKey"] {
+			row["LabelKey"] = "health.check.unknown"
+			row["ID"] = key
+			row["Placeholder"] = "key"
+		}
+		datasetChecks = append(datasetChecks, row)
+	}
+	data["DatasetChecks"] = datasetChecks
+	degradedReasons := make([]map[string]string, 0, len(coreChecks.degradedReasons))
+	if status == "degraded" {
+		for _, reason := range coreChecks.degradedReasons {
+			degradedReasons = append(degradedReasons, map[string]string{"Key": reason, "LabelKey": "health.degraded_reasons." + reason})
+		}
+	}
+	data["DegradedReasons"] = degradedReasons
+	data["HealthStatus"] = status
 	if err := s.renderPageWithStatus(w, r, data, httpStatus); err != nil {
 		log.Printf("Error rendering health page: %v", err)
 	}
@@ -1043,4 +1137,20 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAPIRoot(w http.ResponseWriter, r *http.Request) {
 	respondJSON(w, http.StatusOK, map[string]interface{}{"name": "anime", "version": Version, "routes": apiRouteIndex()})
+}
+
+func healthCoreRows(checks coreHealthChecks) []map[string]string {
+	rows := []map[string]string{
+		{"Key": "database", "LabelKey": "health.check.database", "Status": checks.database},
+		{"Key": "cache", "LabelKey": "health.check.cache", "Status": checks.cache},
+		{"Key": "disk", "LabelKey": "health.check.disk", "Status": checks.disk},
+		{"Key": "scheduler", "LabelKey": "health.check.scheduler", "Status": checks.scheduler},
+	}
+	if status := overlayCheck(checks.torStatus); status != "" {
+		rows = append(rows, map[string]string{"Key": "tor", "LabelKey": "health.check.tor", "Status": status})
+	}
+	if status := overlayCheck(checks.i2pStatus); status != "" {
+		rows = append(rows, map[string]string{"Key": "i2p", "LabelKey": "health.check.i2p", "Status": status})
+	}
+	return rows
 }

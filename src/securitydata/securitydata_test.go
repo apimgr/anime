@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -124,20 +123,28 @@ func TestUpdateTrivyDownloadsAndSkipsFreshDatabase(t *testing.T) {
 
 func TestUpdateNVDAndPreservesDataOnHTTPError(t *testing.T) {
 	var status int
+	feed := []byte(`{"vulnerabilities":[{"cve":{"id":"CVE-2026-0001","published":"2026-01-01T00:00:00.000","lastModified":"2026-01-01T00:00:00.000Z"}}]}`)
+	checksum := sha256.Sum256(feed)
+	meta := []byte("sha256: " + hex.EncodeToString(checksum[:]) + "\n")
+	var compressed bytes.Buffer
+	zipper := gzip.NewWriter(&compressed)
+	_, _ = zipper.Write(feed)
+	_ = zipper.Close()
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("resultsPerPage") != "2000" || r.Header.Get("apiKey") != "test-key" {
-			t.Errorf("NVD request missing pagination or API key: %v", r)
-		}
 		if status != 0 {
 			w.WriteHeader(status)
 			return
 		}
-		_, _ = fmt.Fprint(w, `{"totalResults":1,"vulnerabilities":[{"cve":{"id":"CVE-2026-0001","descriptions":[]}}]}`)
+		if strings.HasSuffix(r.URL.Path, ".meta") {
+			_, _ = w.Write(meta)
+			return
+		}
+		_, _ = w.Write(compressed.Bytes())
 	}))
 	defer server.Close()
 	directory := filepath.Join(t.TempDir(), "nvd")
 	now := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
-	if err := UpdateNVD(context.Background(), directory, server.URL, "test-key", server.Client(), now); err != nil {
+	if err := UpdateNVD(context.Background(), directory, server.URL, server.Client(), now); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(directory, "nvd.json")
@@ -146,9 +153,9 @@ func TestUpdateNVDAndPreservesDataOnHTTPError(t *testing.T) {
 		t.Fatalf("NVD data = %q, %v", before, err)
 	}
 	status = http.StatusTooManyRequests
-	err = UpdateNVD(context.Background(), directory, server.URL, "test-key", server.Client(), now.Add(time.Hour))
-	if err == nil || !strings.Contains(err.Error(), "rate limited") {
-		t.Fatalf("rate limit error = %v", err)
+	err = UpdateNVD(context.Background(), directory, server.URL, server.Client(), now.Add(time.Hour))
+	if err == nil || !strings.Contains(err.Error(), "TRANSIENT") {
+		t.Fatalf("transient error = %v", err)
 	}
 	after, err := os.ReadFile(path)
 	if err != nil || string(after) != string(before) {
@@ -160,5 +167,28 @@ func TestAtomicDataDirectoryRejectsPathTraversal(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "data")
 	if err := atomicDataDirectory(directory, map[string][]byte{"../escaped": []byte("bad")}, time.Now()); err == nil {
 		t.Fatal("path traversal filename was accepted")
+	}
+}
+
+func TestParseNVDTimeAcceptsUTCAndExplicitZones(t *testing.T) {
+	for _, value := range []string{"1988-10-01T04:00:00.000", "1988-10-01T04:00:00Z", "1988-10-01T06:00:00+02:00"} {
+		parsed, err := parseNVDTime(value)
+		if err != nil || !parsed.Equal(time.Date(1988, time.October, 1, 4, 0, 0, 0, time.UTC)) {
+			t.Errorf("parseNVDTime(%q) = %v, %v", value, parsed, err)
+		}
+	}
+	if _, err := parseNVDTime("1988-10-01T04:00:00.invalid"); err == nil {
+		t.Fatal("invalid timestamp was accepted")
+	}
+}
+
+func TestValidateNVDRecordRequiresParseableTimestamps(t *testing.T) {
+	valid := []byte(`{"id":"CVE-2026-0001","published":"1988-10-01T04:00:00.000","lastModified":"1988-10-01T06:00:00+02:00"}`)
+	if id, ok := validateNVDRecord(valid); !ok || id != "CVE-2026-0001" {
+		t.Fatalf("valid record = %q, %v", id, ok)
+	}
+	invalid := []byte(`{"id":"CVE-2026-0002","published":"bad","lastModified":"1988-10-01T04:00:00.000"}`)
+	if _, ok := validateNVDRecord(invalid); ok {
+		t.Fatal("record with invalid published timestamp was accepted")
 	}
 }

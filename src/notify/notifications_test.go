@@ -74,6 +74,38 @@ func TestTemplateStoreReloadsAndRejectsInvalidOverride(t *testing.T) {
 	}
 }
 
+func TestMaintenanceTemplatesRenderTheirRequiredVariables(t *testing.T) {
+	store := &TemplateStore{}
+	tests := []struct {
+		name string
+		data map[string]string
+		want []string
+	}{
+		{name: "maintenance_entered", data: map[string]string{"reason": "database_connection", "since": "2026-12-23T12:00:00Z"}, want: []string{"database_connection", "2026-12-23T12:00:00Z"}},
+		{name: "self_healing_exhausted", data: map[string]string{"reason": "disk_full", "attempts": "3", "since": "2026-12-23T12:00:00Z"}, want: []string{"disk_full", "3", "2026-12-23T12:00:00Z"}},
+		{name: "maintenance_recovered", data: map[string]string{"cause": "operator_restart", "recovered_at": "2026-12-23T12:10:00Z", "status": "healthy"}, want: []string{"operator_restart", "2026-12-23T12:10:00Z", "healthy"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, body, err := store.Render(test.name, test.data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range test.want {
+				if !strings.Contains(body, want) {
+					t.Errorf("template body %q does not contain %q", body, want)
+				}
+			}
+		})
+	}
+	preferences := Preferences{EmailConfigured: true, EmailRecipients: []string{"admin@example.test"}}
+	for _, event := range []string{"maintenance_entered", "self_healing_exhausted", "maintenance_recovered"} {
+		if !preferences.EmailEnabled(event) {
+			t.Errorf("default email preference disables %s", event)
+		}
+	}
+}
+
 func TestWebhookPolicyAndSignature(t *testing.T) {
 	if _, err := NewWebhookTransport(WebhookConfig{URL: "https://example.test/hook", Secret: []byte("too-short")}); err != ErrWeakWebhookSecret {
 		t.Fatalf("short signing secret error = %v", err)

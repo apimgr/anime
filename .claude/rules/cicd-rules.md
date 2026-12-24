@@ -12,6 +12,7 @@
 - Pin third-party actions to verified full commit SHAs.
 - Run security scanning and fail on prohibited findings.
 - After every push that triggers CI, inspect the real run and fix failures before completion.
+- Keep GitHub, GitLab, Gitea, Forgejo, and Jenkins definitions aligned with the project's actual build and test commands.
 
 ## KEY DECISIONS (pre-answered)
 | Question | Answer | Spec Reference |

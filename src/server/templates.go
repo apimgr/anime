@@ -15,12 +15,15 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/apimgr/anime/src/common/i18n"
 	"github.com/apimgr/anime/src/config"
+	graphqlui "github.com/apimgr/anime/src/graphql"
 	"github.com/apimgr/anime/src/paths"
+	"github.com/apimgr/anime/src/swagger"
 )
 
 // Embed static files and templates
@@ -106,6 +109,11 @@ func (s *Server) renderPageWithStatus(w http.ResponseWriter, r *http.Request, da
 		data["OfflineCacheKey"] = cacheKey
 	}
 	stamp := assetStamp()
+	if status >= 200 && status < 300 && r.Method == http.MethodGet && versionPurgeEligible(r) && s.cfg != nil && s.cfg.Server.Tor.Expose && !s.isOverlayRequest(r, "tor") && s.torManager != nil {
+		if hostname := s.torManager.OnionAddress(); hostname != "" {
+			w.Header().Set("Onion-Location", "http://"+hostname+r.URL.RequestURI())
+		}
+	}
 	if current, err := r.Cookie("anime_build"); err == nil && current.Value != stamp && status >= 200 && status < 300 && r.Method != http.MethodHead && versionPurgeEligible(r) {
 		w.Header().Set("Clear-Site-Data", `"cache", "storage"`)
 	}
@@ -176,18 +184,64 @@ func (s *Server) renderPageBody(r *http.Request, data map[string]interface{}) ([
 	theme := resolvedTheme(r, s.cfg.WebUI.Theme)
 	language := s.resolvedLanguage(r)
 	data["BuildStamp"] = assetStamp()
+	data["RuntimeCSSURL"] = s.runtimeCSSURL()
+	data["SwaggerThemeCSSURL"] = s.themeCSSURL("swagger-theme.css")
+	data["GraphQLThemeCSSURL"] = s.themeCSSURL("graphql-theme.css")
+	data["ToastDuration"] = s.cfg.Notify.WebUI.Duration
+	data["ToastWarningDuration"] = s.cfg.Notify.WebUI.WarningDuration
 	data["Lang"] = language
 	data["LanguageName"] = languageNativeName(language)
 	data["Dir"] = i18n.Direction(language)
 	data["Theme"] = theme
+	if data["ContentTemplate"] == "swagger-content" {
+		data["TextBrowser"] = isDocsTextBrowser(r)
+		data["SwaggerOperations"] = swaggerFallbackOperations(swagger.Document(language))
+		data["ToolThemeClass"] = swagger.ThemeClass(theme)
+	}
+	if data["ContentTemplate"] == "graphql-content" {
+		data["TextBrowser"] = isDocsTextBrowser(r)
+		data["ToolThemeClass"] = graphqlui.ThemeClass(theme)
+	}
 	data["BrandingTitle"] = s.cfg.Server.Branding.Title
 	data["SEOTitle"] = s.cfg.Server.Branding.Title
+	if data["Page"] == "healthz" {
+		projectName, _, _ := s.healthProjectInfo()
+		data["SEOTitle"] = projectName + " - Health Status"
+	}
 	data["BrandingTagline"] = s.cfg.Server.Branding.Tagline
 	data["BrandingDescription"] = s.cfg.Server.Branding.Description
 	data["BrandingLogo"] = s.cfg.Server.Branding.Logo
 	data["OperatorHeader"] = s.operatorHTML(r, "header")
 	data["OperatorFooter"] = s.operatorHTML(r, "footer")
 	data["FooterContentConfigured"] = s.operatorContentConfigured(r, "footer")
+	data["TorURL"] = ""
+	data["I2PURL"] = ""
+	data["TorEnabled"] = false
+	data["TorRunning"] = false
+	data["OnionAddress"] = ""
+	data["I2PEnabled"] = false
+	data["I2PRunning"] = false
+	data["I2PExpose"] = false
+	data["I2PAddress"] = ""
+	if s.cfg != nil && s.cfg.Server.Tor.Expose && s.torManager != nil {
+		status := s.torManager.Status()
+		data["TorEnabled"] = status.Enabled
+		data["TorRunning"] = status.Running
+		if hostname := status.Hostname; hostname != "" {
+			data["OnionAddress"] = hostname
+			data["TorURL"] = "http://" + hostname
+		}
+	}
+	if s.cfg != nil && s.cfg.Server.I2P.Expose && s.i2pManager != nil {
+		status := s.i2pManager.Status()
+		data["I2PEnabled"] = status.Enabled
+		data["I2PRunning"] = status.Running
+		data["I2PExpose"] = s.cfg.Server.I2P.Expose
+		if hostname := status.Hostname; hostname != "" {
+			data["I2PAddress"] = hostname
+			data["I2PURL"] = "http://" + hostname
+		}
+	}
 	data["OperatorAbout"] = s.operatorHTML(r, "about")
 	data["OperatorPrivacy"] = s.operatorHTML(r, "privacy")
 	data["OperatorTerms"] = s.operatorHTML(r, "terms")
@@ -226,6 +280,9 @@ func (s *Server) renderPageBody(r *http.Request, data map[string]interface{}) ([
 	}
 	data["NextTheme"] = nextTheme(theme)
 	data["CSRFToken"] = s.csrfToken(time.Now())
+	data["SiteAnnouncements"] = s.siteAnnouncements(r, time.Now())
+	data["CanDismissAnnouncements"] = data["Page"] != "preferences"
+	data["CurrentPath"] = r.URL.RequestURI()
 	data["ShowConsentBanner"] = bool(s.cfg.Server.Privacy.Consent.ShowUntilAcknowledged) && preferenceConsent(r).Timestamp == 0
 	consentMessageKey := "consent.message"
 	configuredConsentMessage := s.cfg.Server.Privacy.Consent.Message
@@ -239,6 +296,7 @@ func (s *Server) renderPageBody(r *http.Request, data map[string]interface{}) ([
 	data["ConsentDecline"] = localizedConfigText(language, "consent.decline", s.cfg.Server.Privacy.Consent.Buttons.Decline, "Decline")
 	data["ConsentAccept"] = localizedConfigText(language, "consent.accept", s.cfg.Server.Privacy.Consent.Buttons.Accept, "I Agree")
 	data["ConsentPosition"] = consentBannerPosition(s.cfg.Server.Privacy.Consent.Position)
+	data["DataSold"] = bool(s.cfg.Server.Privacy.Data.Sold)
 	data["ConsentShowPreferences"] = bool(s.cfg.Server.Privacy.Consent.ShowPreferences)
 	data["ConsentPreferencesText"] = localizedConfigText(language, "consent.preferences_link", s.cfg.Server.Privacy.Consent.PreferencesText, "Manage preferences")
 	data["CurrentPath"] = r.URL.RequestURI()
@@ -247,6 +305,46 @@ func (s *Server) renderPageBody(r *http.Request, data map[string]interface{}) ([
 		return nil, err
 	}
 	return body.Bytes(), nil
+}
+
+type swaggerFallbackOperation struct {
+	Method  string
+	Path    string
+	Summary string
+}
+
+func isDocsTextBrowser(r *http.Request) bool {
+	userAgent := strings.ToLower(r.UserAgent())
+	for _, marker := range []string{"lynx/", "w3m/", "links ", "links/", "elinks/", "browsh/", "carbonyl/", "netsurf"} {
+		if strings.Contains(userAgent, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func swaggerFallbackOperations(document map[string]interface{}) []swaggerFallbackOperation {
+	paths, _ := document["paths"].(map[string]interface{})
+	operations := make([]swaggerFallbackOperation, 0)
+	for route, rawItem := range paths {
+		item, _ := rawItem.(map[string]interface{})
+		for _, method := range []string{"get", "post", "put", "patch", "delete", "options", "head"} {
+			rawOperation, exists := item[method]
+			if !exists {
+				continue
+			}
+			operation, _ := rawOperation.(map[string]interface{})
+			summary, _ := operation["summary"].(string)
+			operations = append(operations, swaggerFallbackOperation{Method: strings.ToUpper(method), Path: route, Summary: summary})
+		}
+	}
+	sort.Slice(operations, func(i, j int) bool {
+		if operations[i].Path == operations[j].Path {
+			return operations[i].Method < operations[j].Method
+		}
+		return operations[i].Path < operations[j].Path
+	})
+	return operations
 }
 
 func localizedConfigText(language, key, configured, defaultValue string) string {

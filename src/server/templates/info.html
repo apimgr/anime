@@ -23,6 +23,7 @@
             <dt>{{t .Lang "info.about.source"}}</dt><dd><a href="https://github.com/apimgr/anime">github.com/apimgr/anime</a></dd>
         </dl>
     </section>
+    <p><a href="https://db-ip.com/">IP Geolocation by DB-IP</a></p>
     <p>{{t .Lang "info.about.rights_notice"}}</p>
 </article>
 {{if .OperatorAbout}}<section class="section-card" aria-labelledby="about-operator"><h2 id="about-operator">{{t .Lang "info.about.service"}}</h2>{{.OperatorAbout}}</section>{{end}}
@@ -52,7 +53,7 @@
     {{if .TorEnabled}}
     <section class="section-card" aria-labelledby="help-tor">
         <h2 id="help-tor">{{t .Lang "info.help.tor_heading"}}</h2>
-        <p><a href="http://{{.TorHostname}}">{{tf .Lang "info.help.tor_available" "address" .TorHostname}}</a></p>
+        {{if .TorHostname}}<p><a href="http://{{.TorHostname}}">{{tf .Lang "info.help.tor_available" "address" .TorHostname}}</a></p>{{end}}
     </section>
     {{end}}
     <section class="section-card" aria-labelledby="help-faq">
@@ -101,6 +102,7 @@
     <section id="data-security" class="section-card" aria-labelledby="privacy-security">
         <h2 id="privacy-security">{{t .Lang "info.privacy.data_security"}}</h2>
         <p>{{t .Lang "info.privacy.security_details"}}</p>
+        <p><a href="/server/security">{{t .Lang "info.dpo.reporting_info"}}</a></p>
     </section>
     <section id="data-storage" class="section-card" aria-labelledby="privacy-storage">
         <h2 id="privacy-storage">{{t .Lang "info.privacy.data_storage"}}</h2>
@@ -207,32 +209,30 @@
         <div class="form-group">
             {{if eq .Type "textarea"}}
             <label for="contact-{{.Name}}">{{.Label}}{{if .Required}} <span>({{t $.Lang "info.contact.required"}})</span>{{else}} <span>({{t $.Lang "info.contact.optional"}})</span>{{end}}</label>
-            <textarea class="form-input" id="contact-{{.Name}}" name="{{.Name}}" {{if .Required}}required{{end}} {{if .MaxLength}}maxlength="{{.MaxLength}}"{{end}}>{{index $.ContactValues .Name}}</textarea>
+            <textarea class="input" id="contact-{{.Name}}" name="{{.Name}}" {{if .Required}}required{{end}} {{if .MaxLength}}maxlength="{{.MaxLength}}"{{end}}>{{index $.ContactValues .Name}}</textarea>
             {{else if eq .Type "checkbox"}}
-            <label><input type="checkbox" name="{{.Name}}" value="true" {{if .Required}}required{{end}} {{if eq (index $.ContactValues .Name) "true"}}checked{{end}}> {{.Label}}{{if .Required}} <span>({{t $.Lang "info.contact.required"}})</span>{{else}} <span>({{t $.Lang "info.contact.optional"}})</span>{{end}}</label>
+            <label class="check"><input class="check-box" type="checkbox" name="{{.Name}}" value="true" {{if .Required}}required{{end}} {{if eq (index $.ContactValues .Name) "true"}}checked{{end}}> <span class="check-label">{{.Label}}{{if .Required}} <span>({{t $.Lang "info.contact.required"}})</span>{{else}} <span>({{t $.Lang "info.contact.optional"}})</span>{{end}}</span></label>
             {{else if eq .Type "select"}}
             <label for="contact-{{.Name}}">{{.Label}}{{if .Required}} <span>({{t $.Lang "info.contact.required"}})</span>{{else if .RequiredWhen}} <span>({{tf $.Lang "info.contact.required_when" "field" (t $.Lang (printf "info.contact.fields.%s" .RequiredWhen.Field)) "value" (t $.Lang (printf "info.contact.options.%s" .RequiredWhen.Equals))}})</span>{{else}} <span>({{t $.Lang "info.contact.optional"}})</span>{{end}}</label>
-            <select class="form-input" id="contact-{{.Name}}" name="{{.Name}}" {{if .Required}}required{{end}}>
+            <select class="input" id="contact-{{.Name}}" name="{{.Name}}" {{if .Required}}required{{end}}>
                 <option value="">{{t $.Lang "info.contact.choose_one"}}</option>
                 {{range .Options}}<option value="{{.}}">{{t $.Lang (printf "info.contact.options.%s" .)}}</option>{{end}}
             </select>
             {{else}}
             <label for="contact-{{.Name}}">{{.Label}}{{if .Required}} <span>({{t $.Lang "info.contact.required"}})</span>{{else if .RequiredWhen}} <span>({{tf $.Lang "info.contact.required_when" "field" (t $.Lang (printf "info.contact.fields.%s" .RequiredWhen.Field)) "value" (t $.Lang (printf "info.contact.options.%s" .RequiredWhen.Equals))}})</span>{{else}} <span>({{t $.Lang "info.contact.optional"}})</span>{{end}}</label>
-            <input class="form-input" id="contact-{{.Name}}" name="{{.Name}}" type="{{.Type}}" value="{{index $.ContactValues .Name}}" {{if .Options}}list="contact-options-{{.Name}}"{{end}} {{if .Required}}required{{end}} {{if .MaxLength}}maxlength="{{.MaxLength}}"{{end}}>
+            <input class="input" id="contact-{{.Name}}" name="{{.Name}}" type="{{.Type}}" value="{{index $.ContactValues .Name}}" {{if .Options}}list="contact-options-{{.Name}}"{{end}} {{if .Required}}required{{end}} {{if .MaxLength}}maxlength="{{.MaxLength}}"{{end}}>
             {{if .Options}}<datalist id="contact-options-{{.Name}}">{{range .Options}}<option value="{{.}}">{{end}}</datalist>{{end}}
             {{end}}
         </div>
         {{end}}
         {{if eq .CaptchaProvider "simple"}}
-        <div class="form-group"><label for="contact-captcha">{{t .Lang "info.contact.answer"}}: {{.CaptchaQuestion}}</label><input class="form-input" id="contact-captcha" name="captcha_answer" inputmode="numeric" required><input type="hidden" name="captcha_id" value="{{.CaptchaID}}"></div>
+        <div class="form-group"><label for="contact-captcha">{{t .Lang "info.contact.answer"}}: {{.CaptchaQuestion}}</label><input class="input" id="contact-captcha" name="captcha_answer" inputmode="numeric" required><input type="hidden" name="captcha_id" value="{{.CaptchaID}}"></div>
         {{else if eq .CaptchaProvider "recaptcha"}}
         <div class="g-recaptcha" data-sitekey="{{.CaptchaSiteKey}}"></div>
-        <script src="https://www.google.com/recaptcha/api.js" async defer></script>
-        <noscript><div class="form-group"><label for="contact-captcha">{{t .Lang "info.contact.answer"}}: {{.CaptchaQuestion}}</label><input class="form-input" id="contact-captcha" name="captcha_answer" inputmode="numeric" required><input type="hidden" name="captcha_id" value="{{.CaptchaID}}"></div></noscript>
+        <noscript><div class="form-group"><label for="contact-captcha">{{t .Lang "info.contact.answer"}}: {{.CaptchaQuestion}}</label><input class="input" id="contact-captcha" name="captcha_answer" inputmode="numeric" required><input type="hidden" name="captcha_id" value="{{.CaptchaID}}"></div></noscript>
         {{else}}
         <div class="h-captcha" data-sitekey="{{.CaptchaSiteKey}}"></div>
-        <script src="https://js.hcaptcha.com/1/api.js" async defer></script>
-        <noscript><div class="form-group"><label for="contact-captcha">{{t .Lang "info.contact.answer"}}: {{.CaptchaQuestion}}</label><input class="form-input" id="contact-captcha" name="captcha_answer" inputmode="numeric" required><input type="hidden" name="captcha_id" value="{{.CaptchaID}}"></div></noscript>
+        <noscript><div class="form-group"><label for="contact-captcha">{{t .Lang "info.contact.answer"}}: {{.CaptchaQuestion}}</label><input class="input" id="contact-captcha" name="captcha_answer" inputmode="numeric" required><input type="hidden" name="captcha_id" value="{{.CaptchaID}}"></div></noscript>
         {{end}}
         <div class="contact-honeypot" aria-hidden="true"><label for="contact-website">{{t .Lang "info.contact.leave_empty"}}</label><input id="contact-website" name="website" tabindex="-1" autocomplete="off"></div>
         <button class="btn btn-primary" type="submit">{{t .Lang "info.contact.send_report"}}</button>
@@ -255,7 +255,7 @@
                 {{range $name, $values := .ContactValues}}{{if and (ne $name "website") (ne $name "captcha_id") (ne $name "captcha_answer") (ne $name "captcha_response") (ne $name "g-recaptcha-response") (ne $name "h-captcha-response")}}{{range $values}}<input type="hidden" name="{{$name}}" value="{{.}}">{{end}}{{end}}{{end}}
                 <input type="hidden" name="step" value="confirm">
                 <input type="hidden" name="review_token" value="{{.ReviewToken}}">
-                <label><input type="checkbox" name="confirmed" value="true" required> {{t .Lang "info.contact.confirm_report"}}</label>
+                <label class="check"><input class="check-box" type="checkbox" name="confirmed" value="true" required> <span class="check-label">{{t .Lang "info.contact.confirm_report"}}</span></label>
                 <button class="btn btn-primary" type="submit">{{t .Lang "info.contact.confirm_send"}}</button>
             </form>
             <form method="post" action="/server/contact">
@@ -341,36 +341,55 @@
 
 {{define "health-content"}}
 <article class="container container-md">
-    <header class="page-header"><h1 class="page-title">{{t .Lang "home.health_check"}}</h1><p class="page-lead">{{t .Lang "home.health_check_description"}}</p></header>
-    <section class="section-card" aria-labelledby="health-service"><h2 id="health-service">{{t .Lang "info.health.service"}}</h2><dl>
+    <header class="page-header">
+        <h1 class="page-title">📦 {{.ProjectName}}</h1>
+        <p class="page-lead">{{.ProjectTagline}}</p>
+        <p>{{.ProjectDescription}}</p>
+    </header>
+    <div class="status-banner {{if eq .HealthStatus "healthy"}}status-ok{{else if or (eq .HealthStatus "degraded") (eq .HealthStatus "restart_required")}}status-warning{{else}}status-error{{end}}" role="status"><strong>{{if eq .HealthStatus "healthy"}}✅{{else if eq .HealthStatus "degraded"}}⚠️{{else if eq .HealthStatus "restart_required"}}🔄{{else if eq .HealthStatus "maintenance"}}🚧{{else if eq .HealthStatus "shutting_down"}}🛑{{else}}❌{{end}} {{t .Lang (printf "info.health.states.%s" .HealthStatus)}}</strong></div>
+    {{if or .PendingRestart .Maintenance .DegradedReasons}}
+    <section class="section-card" aria-labelledby="health-guidance">
+        <h2 id="health-guidance">{{t .Lang "info.health.guidance"}}</h2>
+        {{if .DegradedReasons}}<h3>{{t .Lang "health.degraded_reasons_title"}}</h3><ul>{{range .DegradedReasons}}<li>{{t $.Lang .LabelKey}}</li>{{end}}</ul>{{end}}
+        {{if .Maintenance}}<p>{{t .Lang .MaintenanceInfo.Message}}</p><p>{{t .Lang "info.health.reason"}}: {{.MaintenanceInfo.Reason}}</p><p>{{t .Lang "info.health.since"}}: <time>{{.MaintenanceSinceDisplay}}</time></p><p>{{t .Lang "info.health.self_healing"}}: {{if .MaintenanceInfo.SelfHealing.Enabled}}{{t .Lang "info.health.states.enabled"}}{{else}}{{t .Lang "info.health.states.disabled"}}{{end}} · {{t .Lang "info.health.attempts"}}: {{.MaintenanceInfo.SelfHealing.Attempts}} · {{t .Lang "info.health.exhausted"}}: {{if .MaintenanceInfo.SelfHealing.Exhausted}}{{t .Lang "info.health.states.yes"}}{{else}}{{t .Lang "info.health.states.no"}}{{end}}</p>{{if .MaintenanceLastAttemptDisplay}}<p>{{t .Lang "info.health.last_attempt"}}: <time>{{.MaintenanceLastAttemptDisplay}}</time></p>{{end}}{{if .MaintenanceNextAttemptDisplay}}<p>{{t .Lang "info.health.next_attempt"}}: <time>{{.MaintenanceNextAttemptDisplay}}</time></p>{{end}}{{end}}
+        {{if .PendingRestart}}
+        <p>{{t .Lang "info.health.restart_required"}}</p>
+        {{if .RestartReasons}}<ul>{{range .RestartReasons}}<li>{{tf $.Lang "info.health.restart_reason" "reason" .}}</li>{{end}}</ul>{{end}}
+        {{end}}
+    </section>
+    {{end}}
+    <section class="section-card" aria-labelledby="health-version"><h2 id="health-version">{{t .Lang "health.section.version"}}</h2><dl class="info-list">
         <dt>{{t .Lang "info.health.status"}}</dt><dd>{{t .Lang (printf "info.health.states.%s" .HealthStatus)}}</dd>
         <dt>{{t .Lang "info.health.version"}}</dt><dd>{{.Version}}</dd>
         <dt>{{t .Lang "info.health.go_version"}}</dt><dd>{{.GoVersion}}</dd>
         <dt>{{t .Lang "info.health.commit"}}</dt><dd>{{.CommitID}}</dd>
-        <dt>{{t .Lang "info.health.build_date"}}</dt><dd>{{.BuildDate}}</dd>
-        <dt>{{t .Lang "info.health.uptime"}}</dt><dd>{{.Uptime}}</dd>
+        <dt>{{t .Lang "info.health.build_date"}}</dt><dd><time datetime="{{.BuildDate}}">{{.BuildDateDisplay}}</time></dd>
+    </dl></section>
+    <section class="section-card" aria-labelledby="health-runtime"><h2 id="health-runtime">{{t .Lang "health.section.runtime"}}</h2><dl class="info-list">
+        <dt>{{t .Lang "info.health.uptime"}}</dt><dd>{{.UptimeDisplay}}</dd>
         <dt>{{t .Lang "info.health.mode"}}</dt><dd>{{.Mode}}</dd>
-        <dt>{{t .Lang "info.health.timestamp"}}</dt><dd>{{.Timestamp}}</dd>
+        <dt>{{t .Lang "info.health.database"}}</dt><dd>{{.DBType}}</dd>
+        <dt>{{t .Lang "info.health.db_locality"}}</dt><dd>{{.DBLocality}}</dd>
+        <dt>{{t .Lang "info.health.timestamp"}}</dt><dd><time datetime="{{.Timestamp}}">{{.TimestampDisplay}}</time></dd>
     </dl></section>
-    <section class="section-card" aria-labelledby="health-features"><h2 id="health-features">{{t .Lang "info.health.features"}}</h2><dl>
-        <dt>Tor</dt><dd>{{t .Lang (printf "info.health.states.%s" .TorStatus)}}{{if .TorRunning}} — <a href="http://{{.TorHostname}}">{{.TorHostname}}</a>{{end}}</dd>
-        <dt>I2P</dt><dd>{{t .Lang (printf "info.health.states.%s" .I2PStatus)}}{{if .I2PEnabled}} ({{t .Lang (printf "info.health.states.%s" .I2PState)}}){{end}}{{if .I2PRunning}} — {{.I2PProvider}} <a href="http://{{.I2PHostname}}">{{.I2PHostname}}</a>{{end}}</dd>
-        <dt>GeoIP</dt><dd>{{if .GeoIPEnabled}}{{t .Lang "info.health.enabled"}}{{else}}{{t .Lang "info.health.disabled"}}{{end}}</dd>
+    <section class="section-card" aria-labelledby="health-features"><h2 id="health-features">{{t .Lang "health.section.features"}}</h2>
+        <ul class="feature-list">
+            <li class="{{if .HealthTorEnabled}}feature-enabled{{else}}feature-disabled{{end}}">{{t .Lang "health.feature.tor"}}: <span class="status {{if eq .TorStatus "healthy"}}status-ok{{else if eq .TorStatus "unavailable"}}status-warning{{else}}status-warning{{end}}">{{if eq .TorStatus "healthy"}}✅{{else if eq .TorStatus "unavailable"}}⚠️{{else}}ℹ️{{end}} {{t .Lang (printf "info.health.states.%s" .TorStatus)}}</span>{{if and .HealthTorRunning .TorHostname}}<div class="code-block"><code class="code-content onion-address">{{.TorHostname}}</code><button type="button" class="copy-btn" data-js-copy data-copy="{{.TorHostname}}"><span class="copy-icon">📋</span><span class="copy-text" aria-live="polite">{{t .Lang "info.health.copy"}}</span></button></div>{{end}}</li>
+            <li class="{{if .HealthI2PEnabled}}feature-enabled{{else}}feature-disabled{{end}}">{{t .Lang "health.feature.i2p"}}: <span class="status {{if eq .I2PStatus "healthy"}}status-ok{{else if eq .I2PStatus "unavailable"}}status-warning{{else}}status-warning{{end}}">{{if eq .I2PStatus "healthy"}}✅{{else if eq .I2PStatus "unavailable"}}⚠️{{else}}ℹ️{{end}} {{t .Lang (printf "info.health.states.%s" .I2PStatus)}}</span>{{if and .HealthI2PRunning .I2PHostname}}<div class="code-block"><code class="code-content i2p-address">{{.I2PHostname}}</code><button type="button" class="copy-btn" data-js-copy data-copy="{{.I2PHostname}}"><span class="copy-icon">📋</span><span class="copy-text" aria-live="polite">{{t .Lang "info.health.copy"}}</span></button></div>{{end}}</li>
+            <li class="feature-enabled">{{t .Lang "health.feature.geoip"}}: <span class="status status-ok">✅ {{t .Lang "info.health.geoip_active"}}</span></li>
+        </ul>
+    </section>
+    <section class="section-card" aria-labelledby="health-checks"><h2 id="health-checks">{{t .Lang "health.section.checks"}}</h2><div class="table-wrapper"><table class="data-table"><thead><tr><th scope="col">{{t .Lang "info.health.check_component"}}</th><th scope="col">{{t .Lang "info.health.status"}}</th></tr></thead><tbody>
+        {{range .CoreChecks}}<tr><th scope="row">{{t $.Lang .LabelKey}}</th><td><span class="status {{if eq .Status "ok"}}status-ok{{else if eq .Status "error"}}status-error{{else}}status-warning{{end}}">{{if eq .Status "ok"}}✅{{else if eq .Status "error"}}❌{{else}}⚠️{{end}} {{t $.Lang (printf "info.health.states.%s" .Status)}}</span></td></tr>{{end}}
+        {{range .DatasetChecks}}<tr><th scope="row">{{if .ID}}{{tf $.Lang .LabelKey .Placeholder .ID}}{{else}}{{t $.Lang .LabelKey}}{{end}}</th><td><span class="status {{if eq .Status "ok"}}status-ok{{else if eq .Status "error"}}status-error{{else}}status-warning{{end}}">{{if eq .Status "ok"}}✅{{else if eq .Status "error"}}❌{{else}}⚠️{{end}} {{t $.Lang (printf "info.health.states.%s" .Status)}}</span></td></tr>{{end}}
+    </tbody></table></div></section>
+    <section class="section-card" aria-labelledby="health-statistics"><h2 id="health-statistics">{{t .Lang "health.section.stats"}}</h2><dl class="info-list stats-grid">
+        <dt>📥 {{t .Lang "info.health.total_requests"}}</dt><dd>{{.RequestsTotalDisplay}}</dd>
+        <dt>📅 {{t .Lang "info.health.requests_24h"}}</dt><dd>{{.Requests24hDisplay}}</dd>
+        <dt>🔌 {{t .Lang "info.health.active_connections"}}</dt><dd>{{.ActiveConnectionsDisplay}}</dd>
     </dl></section>
-    <section class="section-card" aria-labelledby="health-checks"><h2 id="health-checks">{{t .Lang "info.health.checks"}}</h2><dl>
-        <dt>{{t .Lang "info.health.database"}}</dt><dd>{{t .Lang (printf "info.health.states.%s" .DatabaseStatus)}}</dd>
-        <dt>{{t .Lang "info.health.cache"}}</dt><dd>{{t .Lang (printf "info.health.states.%s" .CacheStatus)}}</dd>
-        <dt>{{t .Lang "info.health.disk"}}</dt><dd>{{t .Lang (printf "info.health.states.%s" .DiskStatus)}}</dd>
-        <dt>{{t .Lang "info.health.scheduler"}}</dt><dd>{{t .Lang (printf "info.health.states.%s" .SchedulerStatus)}}</dd>
-    </dl></section>
-    <section class="section-card" aria-labelledby="health-statistics"><h2 id="health-statistics">{{t .Lang "info.health.statistics"}}</h2><dl>
-        <dt>{{t .Lang "info.health.total_requests"}}</dt><dd>{{.RequestsTotal}}</dd>
-        <dt>{{t .Lang "info.health.requests_24h"}}</dt><dd>{{.Requests24h}}</dd>
-        <dt>{{t .Lang "info.health.active_connections"}}</dt><dd>{{.ActiveConnections}}</dd>
-        <dt>{{t .Lang "info.health.quotes_loaded"}}</dt><dd>{{.TotalQuotes}}</dd>
-        <dt>{{t .Lang "info.health.service_started"}}</dt><dd>{{.StartedAt}}</dd>
-    </dl></section>
-    <section class="section-card" aria-labelledby="health-api"><h2 id="health-api">{{t .Lang "info.help.docs_heading"}}</h2><p><a href="/api/v1/server/healthz">{{t .Lang "info.help.openapi_json"}}</a></p></section>
+    <p><a href="/server/healthz">{{t .Lang "info.health.refresh"}}</a> · {{t .Lang "info.health.last_checked"}} <time datetime="{{.Timestamp}}">{{.TimestampDisplay}}</time></p>
+    <div id="health-refresh-control" hidden data-auto-refresh-prefix="{{t .Lang "info.health.auto_refresh_prefix"}}" data-seconds-suffix="{{t .Lang "info.health.seconds_suffix"}}" data-pause-label="{{t .Lang "info.health.pause"}}" data-resume-label="{{t .Lang "info.health.resume"}}"></div>
 </article>
 {{end}}
 
@@ -380,9 +399,9 @@
     <section class="section-card" aria-labelledby="quotes-search-heading">
         <h2 id="quotes-search-heading">{{t .Lang "quotes_page.search"}}</h2>
     <form method="get" action="/quotes">
-        <label for="quote-query">{{t .Lang "quotes_page.quote_text"}} <input id="quote-query" name="q" maxlength="256" value="{{.Query}}"></label>
-        <label for="quote-anime">{{t .Lang "quotes_page.anime"}} <input id="quote-anime" name="anime" maxlength="256" value="{{.Anime}}"></label>
-        <label for="quote-character">{{t .Lang "quotes_page.character"}} <input id="quote-character" name="character" maxlength="256" value="{{.Character}}"></label>
+        <label for="quote-query">{{t .Lang "quotes_page.quote_text"}} <input class="input" id="quote-query" name="q" maxlength="256" value="{{.Query}}"></label>
+        <label for="quote-anime">{{t .Lang "quotes_page.anime"}} <input class="input" id="quote-anime" name="anime" maxlength="256" value="{{.Anime}}"></label>
+        <label for="quote-character">{{t .Lang "quotes_page.character"}} <input class="input" id="quote-character" name="character" maxlength="256" value="{{.Character}}"></label>
         <button class="btn btn-primary" type="submit">{{t .Lang "quotes_page.search"}}</button>
     </form>
     </section>
@@ -401,41 +420,38 @@
 {{define "swagger-content"}}
 <article class="container container-md">
     <header class="page-header"><h1 class="page-title">{{t .Lang "info.help.rest_reference"}}</h1><p class="page-lead">{{t .Lang "info.help.api_random"}}</p></header>
-    <section class="section-card" aria-labelledby="swagger-openapi">
-    <h2 id="swagger-openapi">OpenAPI</h2>
-    <p><a href="/api/v1/server/swagger">{{t .Lang "info.swagger.openapi_spec"}}</a></p>
+    <section class="section-card" aria-labelledby="swagger-tool-heading">
+        <h2 id="swagger-tool-heading">{{t .Lang "info.swagger.openapi_spec"}}</h2>
+        <div id="swagger-ui" class="{{.ToolThemeClass}}" aria-label="{{t .Lang "info.swagger.openapi_spec"}}" data-filter-label="{{t .Lang "info.swagger.filter_label"}}">
+            {{if .TextBrowser}}
+            <p>{{t .Lang "info.swagger.description"}}</p>
+            <ul>
+                {{range .SwaggerOperations}}<li><strong>{{.Method}}</strong> <code class="long-string">{{.Path}}</code> — {{.Summary}}</li>{{else}}<li>{{t $.Lang "info.swagger.openapi_spec"}}</li>{{end}}
+            </ul>
+            <p><a href="/api/v1/server/swagger">{{t .Lang "info.swagger.openapi_spec"}}</a></p>
+            {{end}}
+        </div>
     </section>
-    <section class="section-card" aria-labelledby="swagger-random"><h2 id="swagger-random">{{t .Lang "info.swagger.random_quote"}}</h2>
-    <pre><code>GET /api/v1/random</code></pre>
-    </section>
-    <section class="section-card" aria-labelledby="swagger-search"><h2 id="swagger-search">{{t .Lang "info.swagger.search_quotes"}}</h2>
-    <p>{{t .Lang "info.swagger.search_details"}}</p>
-    <pre><code>GET /api/v1/quotes?q=believe&amp;anime=naruto&amp;character=naruto</code></pre>
-    </section>
-    <section class="section-card" aria-labelledby="swagger-health"><h2 id="swagger-health">{{t .Lang "info.swagger.health_statistics"}}</h2>
-    <ul><li><code>GET /api/v1/server/healthz</code></li><li><code>GET /api/v1/stats</code></li></ul>
-    </section>
-    <section class="section-card" aria-labelledby="swagger-graphql"><h2 id="swagger-graphql">GraphQL</h2>
-    <p><a href="/server/docs/graphql">{{t .Lang "info.swagger.graphql_link"}}</a>. {{t .Lang "info.swagger.graphql_read_only"}}</p>
-    </section>
+    {{if not .TextBrowser}}<noscript><section class="section-card" aria-labelledby="swagger-no-script"><h2 id="swagger-no-script">{{t .Lang "info.swagger.javascript_required"}}</h2><p>{{t .Lang "info.swagger.javascript_description"}} <a href="/api/v1/server/swagger">{{t .Lang "info.swagger.openapi_spec"}}</a>.</p></section></noscript>{{end}}
 </article>
 {{end}}
 
 {{define "graphql-content"}}
 <article class="container container-md">
     <header class="page-header"><h1 class="page-title">{{t .Lang "info.help.graphql_explorer"}}</h1><p class="page-lead">{{tf .Lang "info.help.api_response" "anime" "anime" "character" "character" "quote" "quote"}}</p></header>
-    <section class="section-card" aria-labelledby="graphql-query">
-        <h2 id="graphql-query">{{t .Lang "info.graphql.query"}}</h2>
-    <form id="query-form" data-query-form method="get" action="/api/graphql">
-        <label for="query">{{t .Lang "info.graphql.query_label"}}</label>
-        <textarea id="query" name="query" rows="8" cols="80">{ randomQuote { anime character quote } }</textarea>
-        <button type="submit">{{t .Lang "info.graphql.run_query"}}</button>
-    </form>
+    <section class="section-card" aria-labelledby="graphql-tool-heading">
+        <h2 id="graphql-tool-heading">{{t .Lang "info.graphql.query"}}</h2>
+        <div id="graphiql" class="{{.ToolThemeClass}}" aria-label="{{t .Lang "info.graphql.query"}}" data-query-label="{{t .Lang "info.graphql.query_label"}}" data-variables-label="{{t .Lang "info.graphql.variables_label"}}" data-response-label="{{t .Lang "info.graphql.response_label"}}">
+            {{if .TextBrowser}}
+            <form method="get" action="/api/v1/server/graphql">
+                <label for="graphql-query">{{t .Lang "info.graphql.query_label"}}</label>
+                <textarea class="input" id="graphql-query" name="query" rows="8">{ randomQuote { anime character quote } }</textarea>
+                <button class="btn btn-primary" type="submit">{{t .Lang "info.graphql.run_query"}}</button>
+            </form>
+            {{end}}
+        </div>
         </section>
-        <section class="section-card" aria-labelledby="graphql-result"><h2 id="graphql-result">{{t .Lang "info.graphql.result"}}</h2>
-    <pre id="result" aria-live="polite"></pre>
-    <p>{{t .Lang "info.graphql.post_json"}}</p>
-        </section>
+    {{if not .TextBrowser}}<noscript><section class="section-card" aria-labelledby="graphql-no-script"><h2 id="graphql-no-script">{{t .Lang "info.graphql.javascript_required"}}</h2><p>{{t .Lang "info.graphql.javascript_description"}} <a href="/api/v1/server/graphql">{{t .Lang "info.graphql.post_json"}}</a>.</p></section></noscript>{{end}}
 </article>
 {{end}}
 
@@ -450,14 +466,14 @@
         <input type="hidden" name="consent_form" value="1">
         <fieldset>
             <legend>{{t .Lang "preferences.ui.appearance"}}</legend>
-            <label><input type="radio" name="theme" value="dark" {{if eq .Theme "dark"}}checked{{end}}> {{t .Lang "preferences.ui.dark"}}</label>
-            <label><input type="radio" name="theme" value="light" {{if eq .Theme "light"}}checked{{end}}> {{t .Lang "preferences.ui.light"}}</label>
-            <label><input type="radio" name="theme" value="auto" {{if eq .Theme "auto"}}checked{{end}}> {{t .Lang "preferences.ui.automatic"}}</label>
+            <label class="check"><input class="check-box" type="radio" name="theme" value="dark" {{if eq .Theme "dark"}}checked{{end}}> <span class="check-label">{{t .Lang "preferences.ui.dark"}}</span></label>
+            <label class="check"><input class="check-box" type="radio" name="theme" value="light" {{if eq .Theme "light"}}checked{{end}}> <span class="check-label">{{t .Lang "preferences.ui.light"}}</span></label>
+            <label class="check"><input class="check-box" type="radio" name="theme" value="auto" {{if eq .Theme "auto"}}checked{{end}}> <span class="check-label">{{t .Lang "preferences.ui.automatic"}}</span></label>
         </fieldset>
         <fieldset id="language">
             <legend>{{t .Lang "preferences.ui.language"}}</legend>
             <label for="preference-language">{{t .Lang "preferences.ui.language"}}</label>
-            <select id="preference-language" name="lang">
+            <select class="input" id="preference-language" name="lang">
                 <option value="automatic" {{if eq .LanguageSelection "automatic"}}selected{{end}}>{{t .Lang "preferences.ui.automatic"}} ({{.AutomaticLanguage}})</option>
                 {{range .Languages}}<option value="{{.Code}}" {{if eq $.LanguageSelection .Code}}selected{{end}} lang="{{.Code}}">{{.Name}}</option>{{end}}
             </select>
@@ -465,21 +481,21 @@
         <fieldset>
             <legend>{{t .Lang "preferences.ui.privacy"}}</legend>
             <p>{{t .Lang "preferences.ui.essential_notice"}}</p>
-            <label><input type="checkbox" name="consent_preferences" {{if .ConsentPreferences}}checked{{end}}> {{t .Lang "preferences.ui.preference_cookies"}}</label>
-            <label><input type="checkbox" name="consent_analytics" {{if .ConsentAnalytics}}checked{{end}}> {{t .Lang "preferences.ui.analytics_cookies"}}</label>
+            <label class="check"><input class="check-box" type="checkbox" name="consent_preferences" {{if .ConsentPreferences}}checked{{end}}> <span class="check-label">{{t .Lang "preferences.ui.preference_cookies"}}</span></label>
+            <label class="check"><input class="check-box" type="checkbox" name="consent_analytics" {{if .ConsentAnalytics}}checked{{end}}> <span class="check-label">{{t .Lang "preferences.ui.analytics_cookies"}}</span></label>
             {{if .DataSold}}
-            <label><input type="checkbox" name="ccpa_opt_out" {{if .CCPAOptedOut}}checked{{end}}> {{t .Lang "preferences.ui.ccpa_opt_out"}}</label>
+            <label class="check"><input class="check-box" type="checkbox" name="ccpa_opt_out" {{if .CCPAOptedOut}}checked{{end}}> <span class="check-label">{{t .Lang "preferences.ui.ccpa_opt_out"}}</span></label>
             {{end}}
         </fieldset>
         <div class="form-actions">
             <a class="btn" href="{{.CancelURL}}">{{t .Lang "preferences.ui.cancel"}}</a>
-            <button class="btn" type="button" popovertarget="preferences-reset">{{t .Lang "preferences.ui.reset"}}</button>
+            <button class="btn btn-ghost" type="button" popovertarget="preferences-reset">{{t .Lang "preferences.ui.reset"}}</button>
             <button class="btn btn-primary" type="submit">{{t .Lang "preferences.ui.save"}}</button>
         </div>
-        <div id="preferences-reset" class="preferences-reset-popover" popover role="dialog" aria-labelledby="preferences-reset-title">
+        <div id="preferences-reset" class="modal" popover role="dialog" aria-labelledby="preferences-reset-title">
             <h2 id="preferences-reset-title">{{t .Lang "preferences.ui.forget_title"}}</h2>
             <p>{{t .Lang "preferences.ui.forget_description"}}</p>
-            <button class="btn" type="button" popovertarget="preferences-reset" popovertargetaction="hide">{{t .Lang "preferences.ui.keep"}}</button>
+            <button class="btn btn-secondary" type="button" popovertarget="preferences-reset" popovertargetaction="hide">{{t .Lang "preferences.ui.keep"}}</button>
             <button class="btn btn-danger" type="submit" name="action" value="reset">{{t .Lang "preferences.ui.erase_all"}}</button>
         </div>
     </form>
@@ -502,8 +518,8 @@
     <section class="section-card" aria-labelledby="preferences-sync-export">
         <h2 id="preferences-sync-export">{{t .Lang "preferences.ui.export"}}</h2>
         <p>{{t .Lang "preferences.ui.export_description"}}</p>
-        <p><strong>{{t .Lang "preferences.ui.share_url"}}</strong><br><code id="preference-sync-url" class="selectable-value copy-value">{{.PreferenceURL}}</code> <button type="button" data-action="copy-text" data-copy-target="preference-sync-url">{{t .Lang "preferences.ui.copy_url"}}</button></p>
-        <p><strong>{{t .Lang "preferences.ui.share_code"}}</strong><br><code id="preference-sync-code" class="selectable-value copy-value">{{.PreferenceCode}}</code> <button type="button" data-action="copy-text" data-copy-target="preference-sync-code">{{t .Lang "preferences.ui.copy_code"}}</button></p>
+        <p><strong>{{t .Lang "preferences.ui.share_url"}}</strong><br><code id="preference-sync-url" class="copy-value preference-sync-url">{{.PreferenceURL}}</code> <button class="btn btn-secondary" type="button" data-action="copy-text" data-copy-target="preference-sync-url">{{t .Lang "preferences.ui.copy_url"}}</button></p>
+        <p><strong>{{t .Lang "preferences.ui.share_code"}}</strong><br><code id="preference-sync-code" class="copy-value preference-sync-code">{{.PreferenceCode}}</code> <button class="btn btn-secondary" type="button" data-action="copy-text" data-copy-target="preference-sync-code">{{t .Lang "preferences.ui.copy_code"}}</button></p>
     </section>
     <section class="section-card" aria-labelledby="preferences-sync-import-heading">
         <h2 id="preferences-sync-import-heading">{{t .Lang "preferences.ui.import"}}</h2>
@@ -511,8 +527,8 @@
             <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
             <input type="hidden" name="redirect" value="/server/preferences/sync">
             <label for="preference-sync-import">{{t .Lang "preferences.ui.paste_share"}}</label>
-            <input id="preference-sync-import" class="form-input" type="text" name="code" maxlength="2048">
-            <button type="submit">{{t .Lang "preferences.ui.import_button"}}</button>
+            <input id="preference-sync-import" class="input" type="text" name="code" maxlength="2048">
+            <button class="btn btn-primary" type="submit">{{t .Lang "preferences.ui.import_button"}}</button>
         </form>
     </section>
 </article>

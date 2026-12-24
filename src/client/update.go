@@ -30,6 +30,7 @@ type cliUpdate struct {
 }
 
 type cliDiscovery struct {
+	Name          string               `json:"name"`
 	CLIVersions   map[string]cliUpdate `json:"cli_versions"`
 	CLIMinVersion string               `json:"cli_min_version"`
 }
@@ -61,6 +62,7 @@ func checkCLIUpdate(serverURL, timeout, lang string) (*cliUpdate, error) {
 	var envelope struct {
 		OK   bool            `json:"ok"`
 		Data json.RawMessage `json:"data"`
+		Name string          `json:"name"`
 	}
 	limited := io.LimitReader(response.Body, 1<<20)
 	body, err := io.ReadAll(limited)
@@ -80,6 +82,12 @@ func checkCLIUpdate(serverURL, timeout, lang string) (*cliUpdate, error) {
 	var discovery cliDiscovery
 	if err := json.Unmarshal(data, &discovery); err != nil {
 		return nil, cliError(lang, "operation_failed", map[string]string{"operation": "decode update metadata", "error": err.Error()})
+	}
+	if envelope.OK && discovery.Name != projectName {
+		return nil, cliError(lang, "server_url", map[string]string{"url": serverURL})
+	}
+	if !envelope.OK && envelope.Name != projectName && discovery.Name != projectName {
+		return nil, cliError(lang, "server_url", map[string]string{"url": serverURL})
 	}
 	platform := runtime.GOOS + "-" + runtime.GOARCH
 	update, available := discovery.CLIVersions[platform]

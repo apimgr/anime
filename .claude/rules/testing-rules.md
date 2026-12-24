@@ -14,6 +14,7 @@
 - Run full OS and browser suites explicitly when the change requires them.
 - Keep ReadTheDocs, MkDocs, README, API docs, and locale key sets current.
 - Meet the required accessibility, RTL, translation parity, and server-rendering rules.
+- Keep browser E2E on-demand and out of the commit gate; run it explicitly when the task requires page verification.
 
 ## KEY DECISIONS (pre-answered)
 | Question | Answer | Spec Reference |

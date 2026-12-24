@@ -1,0 +1,488 @@
+@layer reset, tokens, base, components, pages, utilities;
+
+@layer tokens {
+/* ============================================
+   Anime Quotes API - Main Stylesheet
+   Dark theme default with light theme support
+   ============================================ */
+
+/* ============================================
+   CSS Variables - Design System
+   ============================================ */
+:root {
+  --font-mono: "JetBrains Mono", "Fira Code", "Cascadia Code", ui-monospace,
+    SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New",
+    monospace;
+  --font-sans: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    Roboto, Oxygen, Ubuntu, Cantarell, "Helvetica Neue", Arial, sans-serif;
+  --font-serif: "Lora", Georgia, "Times New Roman", Times, serif;
+
+  --size-sm: 2rem;
+  --size-md: 2.75rem;
+  --size-lg: 3.25rem;
+  --size-xl: 3.75rem;
+  --icon-sm: 1rem;
+  --icon-md: 1.25rem;
+  --icon-lg: 1.5rem;
+  --icon-xl: 2rem;
+  --icon-hero: 4rem;
+  --anime-toast-accent: 0.25rem;
+
+  /* Backgrounds — dark palette */
+  --color-bg: #282a36;
+  --color-bg-secondary: #21222c;
+  --color-bg-card: #2b2d3a;
+  --color-bg-hover: #343746;
+  --color-bg-active: #44475a;
+  --color-code-bg: rgba(255, 255, 255, 0.1);
+
+  /* Text */
+  --color-text: #f8f8f2;
+  /* 4.5:1 or better on every dark surface below (bg, secondary, card, code) */
+  --color-muted: #939fcc;
+
+  /* Borders */
+  --color-border: #44475a;
+  --color-border-hover: #6272a4;
+
+  /* Status colors */
+  --color-success: #50fa7b;
+  --color-success-bg: rgba(80, 250, 123, 0.15);
+  --color-error: #ff5555;
+  --color-error-bg: rgba(255, 85, 85, 0.15);
+  --color-warning: #ffb86c;
+  --color-warning-bg: rgba(255, 184, 108, 0.15);
+  --color-info: #8be9fd;
+  --color-info-bg: rgba(139, 233, 253, 0.15);
+  --color-primary: #bd93f9;
+  --color-primary-bg: rgba(189, 147, 249, 0.15);
+  --color-secondary: #50fa7b;
+  --color-accent: #ff79c6;
+  --color-on-error: #ffffff;
+
+  /* Typography (font families defined in "CSS — Font Family Variables" above) */
+  --font-size-xs:   0.75rem;
+  --font-size-sm:   0.875rem;
+  --font-size-base: 1rem;
+  --font-size-lg:   1.125rem;
+  --font-size-xl:   1.25rem;
+  --font-size-2xl:  1.5rem;
+  --font-size-3xl:  1.875rem;
+  --font-size-4xl:  2.25rem;
+  --line-height-tight:  1.25;
+  --line-height-normal: 1.5;
+  --line-height-relaxed: 1.75;
+  --font-weight-normal:   400;
+  --font-weight-medium:   500;
+  --font-weight-semibold: 600;
+  --font-weight-bold:     700;
+
+  /* Spacing (4px base) */
+  --space-0:  0;
+  --space-px: 1px;
+  --space-1:  0.25rem;
+  --space-2:  0.5rem;
+  --space-3:  0.75rem;
+  --space-4:  1rem;
+  --space-5:  1.25rem;
+  --space-6:  1.5rem;
+  --space-7:  1.75rem;
+  --space-8:  2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+  --space-16: 4rem;
+  --space-20: 5rem;
+  --space-24: 6rem;
+
+  /* Border radius */
+  --radius-none: 0;
+  --radius-sm:   0.125rem;
+  --radius-base: 0.25rem;
+  --radius-md:   0.375rem;
+  --radius-lg:   0.5rem;
+  --radius-xl:   0.75rem;
+  --radius-2xl:  1rem;
+  --radius-3xl:  1.5rem;
+  --radius-full: 9999px;
+
+  /* Shadows */
+  --shadow-sm:  0 1px 2px 0 rgb(0 0 0 / 0.05);
+  --shadow-base: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+  --shadow-md:  0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+  --shadow-lg:  0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+  --shadow-xl:  0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
+  --shadow-inner: inset 0 2px 4px 0 rgb(0 0 0 / 0.05);
+
+  /* Z-index layers */
+  --z-below:   -1;
+  --z-base:     0;
+  --z-raised:   10;
+  --z-dropdown: 100;
+  --z-sticky:   200;
+  /* Site banners (cookie consent, announcements, PWA update): above page content and the sticky header, below every blocking layer */
+  --z-banner:   250;
+  --z-overlay:  300;
+  --z-drawer:   350;
+  --z-modal:    400;
+  --z-toast:    500;
+  --z-tooltip:  600;
+
+  /* Transitions */
+  --transition-fast:   150ms ease;
+  --transition-base:   250ms ease;
+  --transition-slow:   400ms ease;
+  --transition-spring: 300ms cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  /* Focus ring */
+  --focus-ring: 0 0 0 3px var(--color-primary);
+  --focus-ring-offset: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--color-primary);
+}
+
+@layer tokens {
+  @media (min-width: 768px) {
+    :root { --size-dock-reserve: 6rem; }
+  }
+}
+
+/* Light theme overrides — light palette, based on GitHub Light */
+html.theme-light {
+  --color-bg: #ffffff;
+  --color-bg-secondary: #f6f8fa;
+  --color-bg-card: #ffffff;
+  --color-bg-hover: #eff2f5;
+  --color-bg-active: #e6eaef;
+  --color-code-bg: rgba(0, 0, 0, 0.05);
+  --color-text: #1f2328;
+  --color-muted: #59636e;
+  --color-border: #d1d9e0;
+  --color-border-hover: #818b98;
+  --color-success: #1a7f37;
+  --color-success-bg: rgba(26, 127, 55, 0.12);
+  --color-error: #d1242f;
+  --color-error-bg: rgba(209, 36, 47, 0.12);
+  --color-warning: #9a6700;
+  --color-warning-bg: rgba(154, 103, 0, 0.12);
+  --color-info: #0969da;
+  --color-info-bg: rgba(9, 105, 218, 0.12);
+  --color-primary: #0969da;
+  --color-primary-bg: rgba(9, 105, 218, 0.12);
+  --color-secondary: #1a7f37;
+  --color-accent: #8250df;
+  --color-on-error: #ffffff;
+}
+
+@media (prefers-color-scheme: light) {
+  html.theme-auto {
+    --color-bg: #ffffff;
+    --color-bg-secondary: #f6f8fa;
+    --color-bg-card: #ffffff;
+    --color-bg-hover: #eff2f5;
+    --color-bg-active: #e6eaef;
+    --color-code-bg: rgba(0, 0, 0, 0.05);
+    --color-text: #1f2328;
+    --color-muted: #59636e;
+    --color-border: #d1d9e0;
+    --color-border-hover: #818b98;
+    --color-success: #1a7f37;
+    --color-success-bg: rgba(26, 127, 55, 0.12);
+    --color-error: #d1242f;
+    --color-error-bg: rgba(209, 36, 47, 0.12);
+    --color-warning: #9a6700;
+    --color-warning-bg: rgba(154, 103, 0, 0.12);
+    --color-info: #0969da;
+    --color-info-bg: rgba(9, 105, 218, 0.12);
+    --color-primary: #0969da;
+    --color-primary-bg: rgba(9, 105, 218, 0.12);
+    --color-secondary: #1a7f37;
+    --color-accent: #8250df;
+    --color-on-error: #ffffff;
+  }
+}
+
+@layer tokens {
+
+  :root {
+    --anime-ms-0-01: 0.01ms;
+    --anime-em-0-15: 0.15em;
+    --anime-s-0: 0s;
+    --anime-px-100: 100px;
+    --anime-vw-100: 100vw;
+    --anime-rem-12: 12rem;
+    --anime-rem-14: 14rem;
+    --anime-rem-16: 16rem;
+    --anime-s-1: 1s;
+    --anime-px-200: 200px;
+    --anime-rem-24: 24rem;
+    --anime-px-280: 280px;
+    --anime-px-2: 2px;
+    --anime-px-300: 300px;
+    --anime-rem-32: 32rem;
+    --anime-px-3: 3px;
+    --anime-px-400: 400px;
+    --anime-px-40: 40px;
+    --anime-px-4: 4px;
+    --anime-px-600: 600px;
+    --anime-vh-65: 65vh;
+    --anime-vw-85: 85vw;
+    --print-bg: #ffffff;
+    --print-text: #000000;
+    --color-overlay: rgb(0 0 0 / 50%);
+    --color-overlay-strong: rgb(0 0 0 / 55%);
+  }
+
+  :root {
+    --border-width: 1px;
+    --opacity-disabled: 0.5;
+    --tap-target: 2.75rem;
+    --measure: 72ch;
+    --container-xs: 28rem;
+    --container-sm: 40rem;
+    --container-md: 56rem;
+    --container-lg: 72rem;
+    --container-xl: 87.5rem;
+    --container-aside: 20rem;
+    --container-aside-xl: 24rem;
+    --size-field-short: 10rem;
+    --size-dock-reserve: 12rem;
+    --drawer-width: 17.5rem;
+    --duration-drawer: 300ms;
+    --print-bg: #ffffff;
+    --print-text: #000000;
+    --anime-px-2: 2px;
+    --anime-px-3: 3px;
+    --anime-px-40: 40px;
+    --anime-px-50: 50px;
+    --anime-px-100: 100px;
+    --anime-px-200: 200px;
+    --anime-px-280: 280px;
+    --anime-px-300: 300px;
+    --anime-px-400: 400px;
+    --anime-px-600: 600px;
+    --anime-rem-12: 12rem;
+    --anime-rem-14: 14rem;
+    --anime-rem-16: 16rem;
+    --anime-rem-24: 24rem;
+    --anime-rem-32: 32rem;
+    --anime-em-0-15: 0.15em;
+    --anime-vh-65: 65vh;
+    --anime-vw-85: 85vw;
+    --anime-vw-100: 100vw;
+    --anime-ms-0-01: 0.01ms;
+    --anime-s-0: 0s;
+    --anime-s-1: 1s;
+  }
+}
+
+@layer reset {
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+}
+
+@layer base {
+html {
+    font-size: var(--font-size-base);
+    scroll-behavior: smooth;
+  }
+body {
+    margin: 0;
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    font-family: var(--font-sans);
+    background: var(--color-bg);
+    color: var(--color-text);
+    line-height: var(--line-height-normal);
+  }
+a {
+    color: var(--color-primary);
+    text-decoration: none;
+  }
+button {
+    max-width: 100%;
+    min-width: var(--tap-target);
+    min-height: var(--tap-target);
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+input,
+textarea,
+select {
+    font-size: var(--font-size-base);
+  }
+html,
+body {
+  min-width: 0;
+  max-width: 100%;
+}
+p,
+li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+html {
+  font-size: var(--font-size-base);
+  scroll-behavior: smooth;
+}
+body {
+  font-family: var(--font-sans);
+  background: var(--color-bg);
+  color: var(--color-text);
+  line-height: var(--line-height-normal);
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+:focus-visible {
+  outline: var(--anime-px-3) solid var(--color-primary);
+  outline-offset: var(--anime-px-3);
+}
+button {
+  max-width: 100%;
+  min-width: var(--tap-target);
+  min-height: var(--tap-target);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+input,
+textarea,
+select {
+  font-size: var(--font-size-base);
+}
+a {
+  color: var(--color-primary);
+  text-decoration: none;
+  transition: color var(--transition-fast);
+}
+a:hover {
+  color: var(--color-border-hover);
+}
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-tight);
+  margin-bottom: var(--space-4);
+}
+h1 {
+  font-size: var(--font-size-3xl);
+}
+h2 {
+  font-size: var(--font-size-2xl);
+}
+h3 {
+  font-size: var(--font-size-xl);
+}
+h4 {
+  font-size: var(--font-size-lg);
+}
+p {
+  margin-bottom: var(--space-4);
+  color: var(--color-muted);
+}
+code {
+  font-family: var(--font-mono);
+  background: var(--color-code-bg);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+pre {
+  max-width: 100%;
+  background: var(--color-code-bg);
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  margin-bottom: var(--space-4);
+}
+pre code {
+  display: block;
+  max-width: 100%;
+  background: none;
+  padding: 0;
+}
+textarea {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--color-bg-secondary);
+}
+thead {
+  background: var(--color-bg-active);
+  border-block-end: var(--anime-px-2) solid var(--color-border);
+}
+th {
+  padding: var(--space-4);
+  text-align: left;
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text);
+}
+td {
+  padding: var(--space-4);
+  border-block-start: var(--border-width) solid var(--color-border);
+  color: var(--color-muted);
+}
+tr:hover {
+  background: var(--color-bg-hover);
+}
+/* ============================================
+   Responsive Design
+   ============================================ */
+@media (max-width: 767px) {
+/* Tables */
+th,
+td {
+    padding: var(--space-2);
+    font-size: var(--font-size-sm);
+  }
+}
+
+
+input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]) {
+  min-width: var(--tap-target);
+  min-height: var(--tap-target);
+}
+}
+
+@layer utilities {
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: var(--anime-ms-0-01) !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: var(--anime-ms-0-01) !important;
+  }
+}
+@media print {
+  .site-header,
+  .site-footer,
+  .theme-button,
+  .nav-toggle,
+  .btn,
+  .toast-container,
+  .modal {
+    display: none;
+  }
+
+  body {
+    background: var(--print-bg);
+    color: var(--print-text);
+  }
+
+}
+}

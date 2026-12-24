@@ -17,16 +17,32 @@ import (
 
 // UpdateGeoIP refreshes the local databases for the built-in maintenance task.
 func (s *Server) UpdateGeoIP() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	return s.UpdateGeoIPContext(ctx)
+}
+
+// UpdateGeoIPContext refreshes the local databases under the scheduler deadline.
+func (s *Server) UpdateGeoIPContext(ctx context.Context) error {
 	if s.geoIP == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-	defer cancel()
-	return s.geoIP.Update(ctx)
+	err := s.geoIP.Update(ctx)
+	s.RefreshHealth()
+	return err
 }
 
 // BeginScheduledTask records scheduler execution metrics when metrics are enabled.
 func (s *Server) BeginScheduledTask(name string, dedicatedFailureEvent ...string) func(time.Duration, error) {
+	return s.beginScheduledTask(name, false, dedicatedFailureEvent...)
+}
+
+// BeginScheduledTaskAttempt records one attempt while deferring notification until retries end.
+func (s *Server) BeginScheduledTaskAttempt(name string, willRetry bool, dedicatedFailureEvent ...string) func(time.Duration, error) {
+	return s.beginScheduledTask(name, willRetry, dedicatedFailureEvent...)
+}
+
+func (s *Server) beginScheduledTask(name string, willRetry bool, dedicatedFailureEvent ...string) func(time.Duration, error) {
 	var recordMetric func(time.Duration, error)
 	if s.metrics != nil {
 		recordMetric = s.metrics.BeginSchedulerTask(name)
@@ -51,6 +67,12 @@ func (s *Server) BeginScheduledTask(name string, dedicatedFailureEvent ...string
 		}
 		_ = logging.RecordAudit(audit)
 		if taskErr != nil {
+			if willRetry {
+				return
+			}
+			if !s.shouldNotifyScheduledFailure(name) {
+				return
+			}
 			event := "scheduler_error"
 			nextRun := ""
 			if s.database != nil && s.database.SQL != nil {
@@ -75,8 +97,38 @@ func (s *Server) BeginScheduledTask(name string, dedicatedFailureEvent ...string
 			if err := s.SendOperatorEvent(event, "ERROR", "scheduled task failed", executionID, fields); err != nil {
 				log.Printf("scheduled task notification failed task=%q: %v", name, err)
 			}
+		} else {
+			s.resetScheduledFailure(name)
 		}
 	}
+}
+
+func (s *Server) shouldNotifyScheduledFailure(name string) bool {
+	s.schedulerFailureMu.Lock()
+	defer s.schedulerFailureMu.Unlock()
+	if s.schedulerFailures == nil {
+		s.schedulerFailures = make(map[string]scheduledFailureState)
+	}
+	state := s.schedulerFailures[name]
+	state.consecutive++
+	threshold := uint64(1)
+	switch name {
+	case "geoip_update", "blocklist_update", "cve_update":
+		threshold = 3
+	}
+	now := time.Now().UTC()
+	allowed := state.consecutive >= threshold && (state.lastEmail.IsZero() || now.Sub(state.lastEmail) >= 24*time.Hour)
+	if allowed {
+		state.lastEmail = now
+	}
+	s.schedulerFailures[name] = state
+	return allowed
+}
+
+func (s *Server) resetScheduledFailure(name string) {
+	s.schedulerFailureMu.Lock()
+	delete(s.schedulerFailures, name)
+	s.schedulerFailureMu.Unlock()
 }
 
 func (s *Server) registerMetricsRoutes() {
@@ -122,23 +174,41 @@ func (s *Server) auditMetricsAuthFailure(r *http.Request) {
 
 func (s *Server) geoIPMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.geoIP == nil || !s.cfg.Server.GeoIP.Enabled || (len(s.cfg.Server.GeoIP.DenyCountries) == 0 && len(s.cfg.Server.GeoIP.AllowCountries) == 0) {
-			next.ServeHTTP(w, r)
-			return
-		}
 		ip := net.ParseIP(resolvedClientIP(r))
-		if ip == nil || isIPAllowlisted(ip, s.cfg.Server.Security.Allowlist) {
+		if shouldBlockTorRequest(s.isOverlayRequest(r, "tor"), s.cfg.Server.GeoIP.TorBehavior) {
+			log.Printf("geoip.tor_blocked remote_ip=%s", resolvedClientIP(r))
+			writeProblem(w, http.StatusForbidden, "Request denied")
+			return
+		}
+		if isIPAllowlisted(ip, s.cfg.Server.Security.Allowlist) {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if s.geoIP.Denied(ip, s.cfg.Server.GeoIP.DenyCountries, s.cfg.Server.GeoIP.AllowCountries) {
-			country := s.geoIP.Country(ip)
+		if s.geoIP == nil || !publicGeoIPIP(ip) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		country, available := s.geoIP.CountryResult(ip)
+		if available && country == "" && s.cfg.Server.GeoIP.UnknownBehavior == "block" {
+			log.Printf("geoip.unknown_country_blocked remote_ip=%s", ip.String())
+			writeProblem(w, http.StatusForbidden, "Request denied")
+			return
+		}
+		if country != "" && s.geoIP.Denied(ip, s.cfg.Server.GeoIP.DenyCountries, s.cfg.Server.GeoIP.AllowCountries) {
 			log.Printf("geoip.country_blocked remote_ip=%s country=%s", ip.String(), country)
-			http.Error(w, "request denied", http.StatusForbidden)
+			writeProblem(w, http.StatusForbidden, "Request denied")
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func shouldBlockTorRequest(isTor bool, behavior string) bool {
+	return isTor && behavior == "block"
+}
+
+func publicGeoIPIP(ip net.IP) bool {
+	return ip != nil && ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !ip.IsLinkLocalMulticast() && !ip.IsUnspecified()
 }
 
 func isIPAllowlisted(ip net.IP, entries []string) bool {

@@ -381,7 +381,7 @@ func Bootstrap() (*config.Config, bool) {
 			handleSchedulerCommand(flag.Args(), configPath, databaseDir)
 			return nil, false
 		}
-		handleMaintenanceCommand(*maintenanceCmd, configDir, dataDir, logsDir, backupDir, configPath, includeDataFlag, includeSSLFlag)
+		handleMaintenanceCommandWithCache(*maintenanceCmd, configDir, dataDir, logsDir, cacheDir, backupDir, configPath, includeDataFlag, includeSSLFlag)
 		return nil, false
 	}
 	if shouldDaemonize(*daemonFlag, earlyDaemonize, *serviceCmd != "", paths.IsRunningInContainer()) {
@@ -623,6 +623,19 @@ func parseTaskRetryDelay(value string) time.Duration {
 	return delay
 }
 
+func parseSchedulerTaskTimeout(name, value string, interval time.Duration) time.Duration {
+	defaultTimeout := scheduler.DefaultTaskTimeout(interval)
+	if strings.TrimSpace(value) == "" {
+		return defaultTimeout
+	}
+	timeout, err := time.ParseDuration(value)
+	if err != nil || timeout < 10*time.Second {
+		log.Printf("invalid scheduler.%s.timeout; using default %s", name, defaultTimeout)
+		return defaultTimeout
+	}
+	return timeout
+}
+
 func restartRequiredChanges(current, candidate *config.Config) []string {
 	if current == nil || candidate == nil {
 		return nil
@@ -662,7 +675,12 @@ func applySchedulerSettings(target *scheduler.Scheduler, settings config.Schedul
 	}
 	tasks := make(map[string]scheduler.TaskSettings, len(settings.Tasks))
 	for name, task := range settings.Tasks {
-		tasks[name] = scheduler.TaskSettings{Schedule: task.Schedule, Enabled: task.Enabled, RetryOnFail: task.RetryOnFail, RetryDelay: parseTaskRetryDelay(task.RetryDelay)}
+		if name == "health_probe" {
+			enabled := true
+			task.Enabled = &enabled
+			task.Schedule = "@every 30s"
+		}
+		tasks[name] = scheduler.TaskSettings{Schedule: task.Schedule, Enabled: task.Enabled, RetryOnFail: task.RetryOnFail, RetryDelay: parseTaskRetryDelay(task.RetryDelay), Timeout: parseSchedulerTaskTimeout(name, task.Timeout, scheduler.ParseInterval(task.Schedule))}
 	}
 	return target.ApplySettings(settings.Timezone, catchUp, tasks)
 }
@@ -1082,6 +1100,10 @@ func uniqueNonempty(pathsToClean []string) []string {
 }
 
 func handleMaintenanceCommand(cmd, configDir, dataDir, logsDir, backupDir, configPath string, backupOptions ...bool) {
+	handleMaintenanceCommandWithCache(cmd, configDir, dataDir, logsDir, "", backupDir, configPath, backupOptions...)
+}
+
+func handleMaintenanceCommandWithCache(cmd, configDir, dataDir, logsDir, cacheDir, backupDir, configPath string, backupOptions ...bool) {
 	args := flag.Args()
 
 	switch cmd {
@@ -1138,7 +1160,7 @@ func handleMaintenanceCommand(cmd, configDir, dataDir, logsDir, backupDir, confi
 		if len(backupOptions) > 1 {
 			includeSSL = backupOptions[1]
 		}
-		if err := maintenanceBackupWithOptions(configDir, dataDir, backupFile, configPath, backupDir, includeData, includeSSL); err != nil {
+		if err := maintenanceBackupWithOptions(configDir, dataDir, backupFile, configPath, cacheDir, backupDir, includeData, includeSSL); err != nil {
 			log.Fatalf("Backup failed: %v", err)
 		}
 	case "restore":
@@ -1538,7 +1560,7 @@ func setApplicationMode(value, configPath string) {
 
 // Maintenance functions
 func maintenanceBackup(configDir, dataDir, backupFile, configPath, backupDir string) error {
-	return maintenanceBackupWithOptions(configDir, dataDir, backupFile, configPath, backupDir, false, false)
+	return maintenanceBackupWithOptions(configDir, dataDir, backupFile, configPath, "", backupDir, false, false)
 }
 
 func extractBackupModifiers(args []string) (includeData, includeSSL, invalid bool) {
@@ -1574,7 +1596,7 @@ func extractBackupModifiers(args []string) (includeData, includeSSL, invalid boo
 	return includeData, includeSSL, invalid
 }
 
-func maintenanceBackupWithOptions(configDir, dataDir, backupFile, configPath, backupDir string, includeData, includeSSL bool) error {
+func maintenanceBackupWithOptions(configDir, dataDir, backupFile, configPath, cacheDir, backupDir string, includeData, includeSSL bool) error {
 	cfg, err := config.LoadFile(configPath)
 	if err != nil {
 		return fmt.Errorf("load backup configuration: %w", err)
@@ -1585,6 +1607,7 @@ func maintenanceBackupWithOptions(configDir, dataDir, backupFile, configPath, ba
 	_, err = backup.Create(backup.CreateOptions{
 		ConfigDir:   configDir,
 		DataDir:     dataDir,
+		CacheDir:    cacheDir,
 		OutputPath:  backupFile,
 		AppVersion:  Version,
 		Password:    cfg.Server.Backup.EncryptionPassword,
@@ -1607,6 +1630,10 @@ func maintenanceBackupWithOptions(configDir, dataDir, backupFile, configPath, ba
 }
 
 func recordBackupHistory(db *sql.DB, backupPath string, manifest backup.Manifest, kind string) error {
+	return recordBackupHistoryContext(context.Background(), db, backupPath, manifest, kind)
+}
+
+func recordBackupHistoryContext(ctx context.Context, db *sql.DB, backupPath string, manifest backup.Manifest, kind string) error {
 	if db == nil {
 		return fmt.Errorf("backup history database is unavailable")
 	}
@@ -1614,7 +1641,7 @@ func recordBackupHistory(db *sql.DB, backupPath string, manifest backup.Manifest
 	if err != nil {
 		return fmt.Errorf("inspect created backup for history: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -1636,6 +1663,10 @@ func recordBackupHistory(db *sql.DB, backupPath string, manifest backup.Manifest
 }
 
 func recordBackupSkipped(db *sql.DB, reason string) error {
+	return recordBackupSkippedContext(context.Background(), db, reason)
+}
+
+func recordBackupSkippedContext(ctx context.Context, db *sql.DB, reason string) error {
 	if db == nil {
 		return fmt.Errorf("backup audit database is unavailable")
 	}
@@ -1643,7 +1674,7 @@ func recordBackupSkipped(db *sql.DB, reason string) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	_, err = db.ExecContext(ctx, `INSERT INTO audit_log (timestamp, level, category, action, target_type, target_id, details, success) VALUES (?, 'error', 'backup', 'backup.skipped_disk_full', 'backup', '', ?, 0)`, time.Now().Unix(), string(details))
 	if err == nil {

@@ -12,6 +12,7 @@
 - Keep production, development, and test Compose behavior distinct and use named project networks.
 - Use resource limits and exact project-scoped names for test containers.
 - Keep OCI annotations in build-time metadata as specified.
+- Keep runtime mounts, generated configuration, and test artifacts out of the source checkout.
 
 ## KEY DECISIONS (pre-answered)
 | Question | Answer | Spec Reference |

@@ -203,7 +203,7 @@ func assertBrandingFragmentsConformance(t *testing.T, s *Server, paths []string,
 		}
 		customHeader := findHeader(customRoot)
 		if customHeader == nil {
-			t.Errorf("%s has no main header", path)
+			t.Errorf("%s has no site header", path)
 			return
 		}
 		children := directElementSignature(customHeader)
@@ -241,7 +241,7 @@ func assertBrandingFragmentsConformance(t *testing.T, s *Server, paths []string,
 
 func findHeader(root *html.Node) *html.Node {
 	for _, header := range elements(root, "header") {
-		if attr(header, "id") == "main-header" {
+		if hasClass(header, "site-header") {
 			return header
 		}
 	}
@@ -275,7 +275,7 @@ func assertPageMarkup(t *testing.T, s *Server, root *html.Node, requestPath stri
 			if node.Data == "html" {
 				document = node
 			}
-			if node.Data == "header" && attr(node, "id") == "main-header" {
+			if node.Data == "header" && hasClass(node, "site-header") {
 				header = node
 			}
 			for _, attribute := range node.Attr {

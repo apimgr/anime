@@ -102,7 +102,7 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 	if options.serverPort == "" {
 		return errors.New("runtime server port is required")
 	}
-	configDir, dataDir := directories.Config, directories.Data
+	configDir, dataDir, cacheDir := directories.Config, directories.Data, directories.Cache
 	logsDir, backupDir, databaseDir := directories.Logs, directories.Backup, options.databaseDir
 	configPath := options.configPath
 	startedElevated := options.startedElevated
@@ -253,45 +253,60 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 		_ = schedulerLog.Close()
 		return fmt.Errorf("invalid scheduler timezone: %w", err)
 	}
+	beginScheduledTask := func(name string, dedicatedFailureEvent ...string) func(time.Duration, error) {
+		return srv.BeginScheduledTaskAttempt(name, appScheduler.WillRetry(name), dedicatedFailureEvent...)
+	}
 	healthSchedule := cfg.Server.Scheduler.Tasks["healthcheck_self"]
 	if healthSchedule.Schedule == "" {
 		healthSchedule.Schedule = "@every 5m"
 	}
 	healthInterval := scheduler.ParseInterval(healthSchedule.Schedule)
-	appScheduler.AddTaskWithSchedule("healthcheck_self", healthSchedule.Schedule, healthInterval, healthSchedule.RetryOnFail, parseTaskRetryDelay(healthSchedule.RetryDelay), func() error {
-		finish := srv.BeginScheduledTask("healthcheck_self")
+	appScheduler.AddContextTaskWithSchedule("healthcheck_self", healthSchedule.Schedule, healthInterval, parseSchedulerTaskTimeout("healthcheck_self", healthSchedule.Timeout, healthInterval), healthSchedule.RetryOnFail, parseTaskRetryDelay(healthSchedule.RetryDelay), func(ctx context.Context) error {
+		finish := beginScheduledTask("healthcheck_self")
 		started := time.Now()
-		err := db.SQL.PingContext(context.Background())
+		err := db.SQL.PingContext(ctx)
 		finish(time.Since(started), err)
 		return err
+	})
+	healthProbeSchedule := cfg.Server.Scheduler.Tasks["health_probe"]
+	if healthProbeSchedule.Schedule == "" {
+		healthProbeSchedule.Schedule = "@every 30s"
+	}
+	appScheduler.AddContextTaskWithSchedule("health_probe", healthProbeSchedule.Schedule, 30*time.Second, parseSchedulerTaskTimeout("health_probe", healthProbeSchedule.Timeout, 30*time.Second), false, 0, func(ctx context.Context) error {
+		finish := beginScheduledTask("health_probe")
+		started := time.Now()
+		if err := ctx.Err(); err != nil {
+			finish(time.Since(started), err)
+			return err
+		}
+		srv.RefreshHealth()
+		finish(time.Since(started), nil)
+		return nil
 	})
 	geoIPSchedule := cfg.Server.Scheduler.Tasks["geoip_update"]
 	if geoIPSchedule.Schedule == "" {
 		geoIPSchedule.Schedule = "0 3 * * 0"
 	}
-	appScheduler.AddTaskWithSchedule("geoip_update", geoIPSchedule.Schedule, 7*24*time.Hour, geoIPSchedule.RetryOnFail, parseTaskRetryDelay(geoIPSchedule.RetryDelay), func() error {
-		finish := srv.BeginScheduledTask("geoip_update")
+	geoIPInterval := scheduler.ParseInterval(geoIPSchedule.Schedule)
+	appScheduler.AddContextTaskWithSchedule("geoip_update", geoIPSchedule.Schedule, geoIPInterval, parseSchedulerTaskTimeout("geoip_update", geoIPSchedule.Timeout, geoIPInterval), geoIPSchedule.RetryOnFail, parseTaskRetryDelay(geoIPSchedule.RetryDelay), func(ctx context.Context) error {
+		finish := beginScheduledTask("geoip_update")
 		started := time.Now()
-		err := srv.UpdateGeoIP()
-		if err != nil {
-			if notifyErr := srv.SendOperatorEvent("security_alert", "WARN", "GeoIP database update failed", "geoip_stale", map[string]string{"event": "GeoIP database update failed", "ip": "", "details": "last known-good GeoIP data remains active"}); notifyErr != nil {
-				log.Printf("GeoIP stale notification failed: %v", notifyErr)
-			}
-		}
+		err := srv.UpdateGeoIPContext(ctx)
 		finish(time.Since(started), err)
 		return err
 	})
-	if !bool(cfg.Server.GeoIP.Enabled) || (geoIPSchedule.Enabled != nil && !*geoIPSchedule.Enabled) {
+	if geoIPSchedule.Enabled != nil && !*geoIPSchedule.Enabled {
 		appScheduler.DisableTask("geoip_update")
 	}
 	blocklistSchedule := cfg.Server.Scheduler.Tasks["blocklist_update"]
 	if blocklistSchedule.Schedule == "" {
 		blocklistSchedule.Schedule = "0 4 * * *"
 	}
-	appScheduler.AddTaskWithSchedule("blocklist_update", blocklistSchedule.Schedule, scheduler.ParseInterval(blocklistSchedule.Schedule), blocklistSchedule.RetryOnFail, parseTaskRetryDelay(blocklistSchedule.RetryDelay), func() error {
+	blocklistInterval := scheduler.ParseInterval(blocklistSchedule.Schedule)
+	appScheduler.AddContextTaskWithSchedule("blocklist_update", blocklistSchedule.Schedule, blocklistInterval, parseSchedulerTaskTimeout("blocklist_update", blocklistSchedule.Timeout, blocklistInterval), blocklistSchedule.RetryOnFail, parseTaskRetryDelay(blocklistSchedule.RetryDelay), func(ctx context.Context) error {
 		started := time.Now()
-		finish := srv.BeginScheduledTask("blocklist_update")
-		taskErr := srv.UpdateBlocklists()
+		finish := beginScheduledTask("blocklist_update")
+		taskErr := srv.UpdateBlocklistsContext(ctx)
 		finish(time.Since(started), taskErr)
 		return taskErr
 	})
@@ -302,30 +317,37 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 	if cveSchedule.Schedule == "" {
 		cveSchedule.Schedule = "0 5 * * *"
 	}
-	appScheduler.AddTaskWithSchedule("cve_update", cveSchedule.Schedule, scheduler.ParseInterval(cveSchedule.Schedule), cveSchedule.RetryOnFail, parseTaskRetryDelay(cveSchedule.RetryDelay), func() error {
+	cveInterval := scheduler.ParseInterval(cveSchedule.Schedule)
+	appScheduler.AddContextTaskWithSchedule("cve_update", cveSchedule.Schedule, cveInterval, parseSchedulerTaskTimeout("cve_update", cveSchedule.Timeout, cveInterval), cveSchedule.RetryOnFail, parseTaskRetryDelay(cveSchedule.RetryDelay), func(ctx context.Context) error {
 		started := time.Now()
-		finish := srv.BeginScheduledTask("cve_update")
+		finish := beginScheduledTask("cve_update")
 		currentConfig := liveConfig.Load()
 		securityDataDir := securityDirectory(currentConfig, dataDir)
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-		defer cancel()
 		var taskErr error
-		if err := securitydata.UpdateNVD(ctx, filepath.Join(securityDataDir, "cve"), currentConfig.Data.CVE.Source, currentConfig.Data.CVE.APIKey, nil, time.Now().UTC()); err != nil {
-			taskErr = err
-		}
+		nvdErr := securitydata.UpdateNVD(ctx, filepath.Join(securityDataDir, "cve"), currentConfig.Data.CVE.Source, nil, time.Now().UTC())
+		taskErr = nvdErr
+		var trivyErr error
 		if currentConfig.Data.Trivy.Enabled {
-			if err := securitydata.UpdateTrivy(ctx, filepath.Join(securityDataDir, "trivy"), currentConfig.Data.Trivy.Source, nil, time.Now().UTC()); err != nil {
+			trivyErr = securitydata.UpdateTrivy(ctx, filepath.Join(securityDataDir, "trivy"), currentConfig.Data.Trivy.Source, nil, time.Now().UTC())
+			if trivyErr != nil {
 				if taskErr != nil {
-					taskErr = fmt.Errorf("NVD: %v; Trivy: %w", taskErr, err)
+					taskErr = fmt.Errorf("NVD: %v; Trivy: %w", taskErr, trivyErr)
 				} else {
-					taskErr = err
+					taskErr = trivyErr
 				}
 			}
 		}
-		if taskErr != nil {
-			if notifyErr := srv.SendOperatorEvent("security_alert", "WARN", "security database update failed", "cve_update:"+time.Now().UTC().Format("20060102"), map[string]string{"event": "Security database update failed", "ip": "", "details": "NVD or Trivy update failed; last known-good data remains active"}); notifyErr != nil {
-				log.Printf("security dataset notification failed: %v", notifyErr)
+		srv.RefreshHealth()
+		if nvdErr != nil {
+			var sourceFailure *securitydata.NVDFailure
+			if errors.As(nvdErr, &sourceFailure) && (sourceFailure.Class == "GONE" || sourceFailure.Class == "CONFIGURATION") {
+				srv.MarkHealthDatasetsError("cve_nvd")
+			} else {
+				srv.MarkHealthDatasetsDegraded("cve_nvd")
 			}
+		}
+		if trivyErr != nil {
+			srv.MarkHealthDatasetsDegraded("trivy_db")
 		}
 		finish(time.Since(started), taskErr)
 		return taskErr
@@ -337,9 +359,14 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 	if logRotationSchedule.Schedule == "" {
 		logRotationSchedule.Schedule = "0 0 * * *"
 	}
-	appScheduler.AddTaskWithSchedule("log_rotation", logRotationSchedule.Schedule, scheduler.ParseInterval(logRotationSchedule.Schedule), false, 0, func() error {
+	logRotationInterval := scheduler.ParseInterval(logRotationSchedule.Schedule)
+	appScheduler.AddContextTaskWithSchedule("log_rotation", logRotationSchedule.Schedule, logRotationInterval, parseSchedulerTaskTimeout("log_rotation", logRotationSchedule.Timeout, logRotationInterval), false, 0, func(ctx context.Context) error {
 		started := time.Now()
-		finish := srv.BeginScheduledTask("log_rotation")
+		finish := beginScheduledTask("log_rotation")
+		if err := ctx.Err(); err != nil {
+			finish(time.Since(started), err)
+			return err
+		}
 		currentLogs := liveConfig.Load().Server.Logs
 		_, auditErr := logManager.RotateAuditIfDue(time.Now())
 		taskErr := logrotate.Rotate(logsDir, logRotationPolicies(currentLogs), time.Now())
@@ -361,10 +388,11 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 	if sslSchedule.Schedule == "" {
 		sslSchedule.Schedule = "0 3 * * *"
 	}
-	appScheduler.AddTaskWithSchedule("ssl_renewal", sslSchedule.Schedule, scheduler.ParseInterval(sslSchedule.Schedule), false, 0, func() error {
+	sslInterval := scheduler.ParseInterval(sslSchedule.Schedule)
+	appScheduler.AddContextTaskWithSchedule("ssl_renewal", sslSchedule.Schedule, sslInterval, parseSchedulerTaskTimeout("ssl_renewal", sslSchedule.Timeout, sslInterval), false, 0, func(ctx context.Context) error {
 		started := time.Now()
-		finish := srv.BeginScheduledTask("ssl_renewal", "ssl_renewal_failed")
-		taskErr := srv.RenewSSLCertificate()
+		finish := beginScheduledTask("ssl_renewal", "ssl_renewal_failed")
+		taskErr := srv.RenewSSLCertificateContext(ctx)
 		finish(time.Since(started), taskErr)
 		return taskErr
 	})
@@ -375,10 +403,11 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 	if securityCleanupSchedule.Schedule == "" {
 		securityCleanupSchedule.Schedule = "30 3 * * *"
 	}
-	appScheduler.AddTaskWithSchedule("security_cleanup", securityCleanupSchedule.Schedule, scheduler.ParseInterval(securityCleanupSchedule.Schedule), false, 0, func() error {
+	securityCleanupInterval := scheduler.ParseInterval(securityCleanupSchedule.Schedule)
+	appScheduler.AddContextTaskWithSchedule("security_cleanup", securityCleanupSchedule.Schedule, securityCleanupInterval, parseSchedulerTaskTimeout("security_cleanup", securityCleanupSchedule.Timeout, securityCleanupInterval), false, 0, func(ctx context.Context) error {
 		started := time.Now()
-		finish := srv.BeginScheduledTask("security_cleanup")
-		taskErr := server.CleanupSecurityReports(context.Background(), db, liveConfig.Load().Server.Security.Reports.RetentionDays, configDir, time.Now().UTC())
+		finish := beginScheduledTask("security_cleanup")
+		taskErr := server.CleanupSecurityReports(ctx, db, liveConfig.Load().Server.Security.Reports.RetentionDays, configDir, time.Now().UTC())
 		finish(time.Since(started), taskErr)
 		return taskErr
 	})
@@ -389,11 +418,10 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 	if keyserverSchedule.Schedule == "" {
 		keyserverSchedule.Schedule = "@every 15m"
 	}
-	appScheduler.AddTaskWithSchedule("keyserver_retry", keyserverSchedule.Schedule, scheduler.ParseInterval(keyserverSchedule.Schedule), keyserverSchedule.RetryOnFail, parseTaskRetryDelay(keyserverSchedule.RetryDelay), func() error {
+	keyserverInterval := scheduler.ParseInterval(keyserverSchedule.Schedule)
+	appScheduler.AddContextTaskWithSchedule("keyserver_retry", keyserverSchedule.Schedule, keyserverInterval, parseSchedulerTaskTimeout("keyserver_retry", keyserverSchedule.Timeout, keyserverInterval), keyserverSchedule.RetryOnFail, parseTaskRetryDelay(keyserverSchedule.RetryDelay), func(ctx context.Context) error {
 		started := time.Now()
-		finish := srv.BeginScheduledTask("keyserver_retry")
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
+		finish := beginScheduledTask("keyserver_retry")
 		taskErr := server.RetrySecurityPGPKey(ctx, liveConfig.Load(), db.SQL)
 		finish(time.Since(started), taskErr)
 		return taskErr
@@ -405,11 +433,10 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 	if tokenCleanupSchedule.Schedule == "" {
 		tokenCleanupSchedule.Schedule = "@every 15m"
 	}
-	appScheduler.AddTaskWithSchedule("token_cleanup", tokenCleanupSchedule.Schedule, scheduler.ParseInterval(tokenCleanupSchedule.Schedule), false, 0, func() error {
+	tokenCleanupInterval := scheduler.ParseInterval(tokenCleanupSchedule.Schedule)
+	appScheduler.AddContextTaskWithSchedule("token_cleanup", tokenCleanupSchedule.Schedule, tokenCleanupInterval, parseSchedulerTaskTimeout("token_cleanup", tokenCleanupSchedule.Timeout, tokenCleanupInterval), false, 0, func(ctx context.Context) error {
 		started := time.Now()
-		finish := srv.BeginScheduledTask("token_cleanup")
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		finish := beginScheduledTask("token_cleanup")
 		_, taskErr := db.SQL.ExecContext(ctx, `DELETE FROM captcha_challenges WHERE expires_at <= ?`, time.Now().UTC().Format(time.RFC3339))
 		if idlePurgeDays := liveConfig.Load().Server.Tokens.IdlePurgeDays; taskErr == nil && idlePurgeDays > 0 {
 			cutoff := time.Now().UTC().AddDate(0, 0, -idlePurgeDays).Unix()
@@ -425,10 +452,11 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 	if diskSchedule.Schedule == "" {
 		diskSchedule.Schedule = "@every 5m"
 	}
-	appScheduler.AddTaskWithSchedule("disk_check", diskSchedule.Schedule, scheduler.ParseInterval(diskSchedule.Schedule), diskSchedule.RetryOnFail, parseTaskRetryDelay(diskSchedule.RetryDelay), func() error {
+	diskInterval := scheduler.ParseInterval(diskSchedule.Schedule)
+	appScheduler.AddContextTaskWithSchedule("disk_check", diskSchedule.Schedule, diskInterval, parseSchedulerTaskTimeout("disk_check", diskSchedule.Timeout, diskInterval), diskSchedule.RetryOnFail, parseTaskRetryDelay(diskSchedule.RetryDelay), func(ctx context.Context) error {
 		started := time.Now()
-		finish := srv.BeginScheduledTask("disk_check")
-		taskErr := checkDiskSpace(context.Background(), db.SQL, srv, []string{dataDir, logsDir, backupDir}, liveConfig.Load().Server.Notifications.DiskLow)
+		finish := beginScheduledTask("disk_check")
+		taskErr := checkDiskSpace(ctx, db.SQL, srv, []string{dataDir, logsDir, backupDir}, liveConfig.Load().Server.Notifications.DiskLow)
 		finish(time.Since(started), taskErr)
 		return taskErr
 	})
@@ -439,11 +467,12 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 	if updateSchedule.Schedule == "" {
 		updateSchedule.Schedule = "0 6 * * *"
 	}
-	appScheduler.AddTaskWithSchedule("update_check", updateSchedule.Schedule, scheduler.ParseInterval(updateSchedule.Schedule), updateSchedule.RetryOnFail, parseTaskRetryDelay(updateSchedule.RetryDelay), func() error {
+	updateInterval := scheduler.ParseInterval(updateSchedule.Schedule)
+	appScheduler.AddContextTaskWithSchedule("update_check", updateSchedule.Schedule, updateInterval, parseSchedulerTaskTimeout("update_check", updateSchedule.Timeout, updateInterval), updateSchedule.RetryOnFail, parseTaskRetryDelay(updateSchedule.RetryDelay), func(ctx context.Context) error {
 		started := time.Now()
-		finish := srv.BeginScheduledTask("update_check")
+		finish := beginScheduledTask("update_check")
 		currentConfig := liveConfig.Load()
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 		defer cancel()
 		epoch, _ := strconv.ParseInt(BuildEpoch, 10, 64)
 		release, taskErr := updater.NewClient().CheckEligible(ctx, Version, currentConfig.Server.Update.Branch, epoch, currentConfig.Server.Update.DeferDays)
@@ -510,14 +539,15 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 	if backupSchedule.Schedule == "" {
 		backupSchedule.Schedule = "0 2 * * *"
 	}
-	appScheduler.AddTaskWithSchedule("backup_daily", backupSchedule.Schedule, scheduler.ParseInterval(backupSchedule.Schedule), backupSchedule.RetryOnFail, parseTaskRetryDelay(backupSchedule.RetryDelay), func() error {
+	backupInterval := scheduler.ParseInterval(backupSchedule.Schedule)
+	appScheduler.AddContextTaskWithSchedule("backup_daily", backupSchedule.Schedule, backupInterval, parseSchedulerTaskTimeout("backup_daily", backupSchedule.Timeout, backupInterval), backupSchedule.RetryOnFail, parseTaskRetryDelay(backupSchedule.RetryDelay), func(ctx context.Context) error {
 		currentConfig := liveConfig.Load()
 		schedulerLocation, locationErr := time.LoadLocation(currentConfig.Server.Scheduler.Timezone)
 		if locationErr != nil {
 			schedulerLocation = time.UTC
 		}
 		started := time.Now()
-		finish := srv.BeginScheduledTask("backup_daily", "backup_failed")
+		finish := beginScheduledTask("backup_daily", "backup_failed")
 		if err := os.MkdirAll(backupDir, 0700); err != nil {
 			finish(time.Since(started), err)
 			return fmt.Errorf("create backup directory: %w", err)
@@ -527,7 +557,7 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 			return diskErr
 		} else if reason != "" {
 			log.Printf("backup.skipped_disk_full level=ERROR reason=%q", reason)
-			if auditErr := recordBackupSkipped(db.SQL, reason); auditErr != nil {
+			if auditErr := recordBackupSkippedContext(ctx, db.SQL, reason); auditErr != nil {
 				log.Printf("backup skipped audit failed: %v", auditErr)
 			}
 			diskErr = fmt.Errorf("%w: %s", scheduler.ErrSkipped, reason)
@@ -550,7 +580,7 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 			finish(time.Since(started), statErr)
 			return statErr
 		}
-		options := backup.CreateOptions{ConfigDir: configDir, DataDir: dataDir, AppVersion: Version, Password: currentConfig.Server.Backup.EncryptionPassword, Compliance: currentConfig.Server.Compliance.Enabled(), SnapshotAt: snapshotAt}
+		options := backup.CreateOptions{ConfigDir: configDir, DataDir: dataDir, CacheDir: cacheDir, AppVersion: Version, Password: currentConfig.Server.Backup.EncryptionPassword, Compliance: currentConfig.Server.Compliance.Enabled(), SnapshotAt: snapshotAt}
 		basePath, _, baseErr := backup.NewestFull(backupDir, currentConfig.Server.Backup.EncryptionPassword)
 		var taskErr error
 		if baseErr == nil {
@@ -561,11 +591,11 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 			incrementalPath := filepath.Join(backupDir, incrementalName)
 			incrementalOptions := options
 			incrementalOptions.OutputPath = incrementalPath
-			incremental, incErr := backup.CreateIncremental(incrementalOptions, basePath)
+			incremental, incErr := backup.CreateIncrementalContext(ctx, incrementalOptions, basePath)
 			if incErr != nil {
 				taskErr = incErr
 			} else {
-				taskErr = recordBackupHistory(db.SQL, incrementalPath, incremental, "daily_incremental")
+				taskErr = recordBackupHistoryContext(ctx, db.SQL, incrementalPath, incremental, "daily_incremental")
 				if taskErr == nil {
 					notifyBackupComplete(srv, incrementalPath, incremental.Encrypted)
 				}
@@ -575,10 +605,10 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 		}
 		if taskErr == nil {
 			options.OutputPath = output
-			manifest, createErr := backup.Create(options)
+			manifest, createErr := backup.CreateContext(ctx, options)
 			taskErr = createErr
 			if taskErr == nil {
-				taskErr = recordBackupHistory(db.SQL, output, manifest, "daily")
+				taskErr = recordBackupHistoryContext(ctx, db.SQL, output, manifest, "daily")
 				if taskErr == nil {
 					notifyBackupComplete(srv, output, manifest.Encrypted)
 				}
@@ -597,16 +627,17 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 	if hourlySchedule.Schedule == "" {
 		hourlySchedule.Schedule = "@hourly"
 	}
-	appScheduler.AddTaskWithSchedule("backup_hourly", hourlySchedule.Schedule, scheduler.ParseInterval(hourlySchedule.Schedule), hourlySchedule.RetryOnFail, parseTaskRetryDelay(hourlySchedule.RetryDelay), func() error {
+	hourlyInterval := scheduler.ParseInterval(hourlySchedule.Schedule)
+	appScheduler.AddContextTaskWithSchedule("backup_hourly", hourlySchedule.Schedule, hourlyInterval, parseSchedulerTaskTimeout("backup_hourly", hourlySchedule.Timeout, hourlyInterval), hourlySchedule.RetryOnFail, parseTaskRetryDelay(hourlySchedule.RetryDelay), func(ctx context.Context) error {
 		currentConfig := liveConfig.Load()
 		started := time.Now()
-		finish := srv.BeginScheduledTask("backup_hourly", "backup_failed")
+		finish := beginScheduledTask("backup_hourly", "backup_failed")
 		if reason, diskErr := backupDiskSkipReason(backupDir, currentConfig.Server.Backup.EncryptionPassword, currentConfig.Server.Maintenance.Cleanup.DiskThreshold); diskErr != nil {
 			finish(time.Since(started), diskErr)
 			return diskErr
 		} else if reason != "" {
 			log.Printf("backup.skipped_disk_full level=ERROR reason=%q", reason)
-			if auditErr := recordBackupSkipped(db.SQL, reason); auditErr != nil {
+			if auditErr := recordBackupSkippedContext(ctx, db.SQL, reason); auditErr != nil {
 				log.Printf("backup skipped audit failed: %v", auditErr)
 			}
 			diskErr = fmt.Errorf("%w: %s", scheduler.ErrSkipped, reason)
@@ -627,9 +658,9 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 			name += ".enc"
 		}
 		output := filepath.Join(backupDir, name)
-		manifest, taskErr := backup.CreateIncremental(backup.CreateOptions{ConfigDir: configDir, DataDir: dataDir, OutputPath: output, AppVersion: Version, Password: currentConfig.Server.Backup.EncryptionPassword, Compliance: currentConfig.Server.Compliance.Enabled()}, basePath)
+		manifest, taskErr := backup.CreateIncrementalContext(ctx, backup.CreateOptions{ConfigDir: configDir, DataDir: dataDir, CacheDir: cacheDir, OutputPath: output, AppVersion: Version, Password: currentConfig.Server.Backup.EncryptionPassword, Compliance: currentConfig.Server.Compliance.Enabled()}, basePath)
 		if taskErr == nil {
-			taskErr = recordBackupHistory(db.SQL, output, manifest, "hourly_incremental")
+			taskErr = recordBackupHistoryContext(ctx, db.SQL, output, manifest, "hourly_incremental")
 			if taskErr == nil {
 				notifyBackupComplete(srv, output, manifest.Encrypted)
 			}
@@ -645,10 +676,11 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 		if torSchedule.Schedule == "" {
 			torSchedule.Schedule = "@every 10m"
 		}
-		appScheduler.AddTaskWithSchedule("tor_health", torSchedule.Schedule, scheduler.ParseInterval(torSchedule.Schedule), true, parseTaskRetryDelay(torSchedule.RetryDelay), func() error {
+		torInterval := scheduler.ParseInterval(torSchedule.Schedule)
+		appScheduler.AddContextTaskWithSchedule("tor_health", torSchedule.Schedule, torInterval, parseSchedulerTaskTimeout("tor_health", torSchedule.Timeout, torInterval), true, parseTaskRetryDelay(torSchedule.RetryDelay), func(ctx context.Context) error {
 			started := time.Now()
-			finish := srv.BeginScheduledTask("tor_health")
-			taskErr := srv.CheckTorHealth()
+			finish := beginScheduledTask("tor_health")
+			taskErr := srv.CheckTorHealthContext(ctx)
 			finish(time.Since(started), taskErr)
 			return taskErr
 		})
@@ -657,10 +689,11 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 	if i2pSchedule.Schedule == "" {
 		i2pSchedule.Schedule = "@every 10m"
 	}
-	appScheduler.AddTaskWithSchedule("i2p_health", i2pSchedule.Schedule, scheduler.ParseInterval(i2pSchedule.Schedule), true, parseTaskRetryDelay(i2pSchedule.RetryDelay), func() error {
+	i2pInterval := scheduler.ParseInterval(i2pSchedule.Schedule)
+	appScheduler.AddContextTaskWithSchedule("i2p_health", i2pSchedule.Schedule, i2pInterval, parseSchedulerTaskTimeout("i2p_health", i2pSchedule.Timeout, i2pInterval), true, parseTaskRetryDelay(i2pSchedule.RetryDelay), func(ctx context.Context) error {
 		started := time.Now()
-		finish := srv.BeginScheduledTask("i2p_health")
-		taskErr := srv.CheckI2PHealth()
+		finish := beginScheduledTask("i2p_health")
+		taskErr := srv.CheckI2PHealthContext(ctx)
 		finish(time.Since(started), taskErr)
 		return taskErr
 	})
@@ -672,6 +705,15 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 		catchUpWindow = time.Hour
 	}
 	appScheduler.SetCatchUpWindow(catchUpWindow)
+	for name, task := range cfg.Server.Scheduler.Tasks {
+		if strings.TrimSpace(task.Timeout) == "" {
+			continue
+		}
+		timeout := parseSchedulerTaskTimeout(name, task.Timeout, scheduler.ParseInterval(task.Schedule))
+		if err := appScheduler.SetTaskTimeout(name, timeout); err != nil {
+			log.Printf("scheduler task timeout ignored for %q: %v", name, err)
+		}
+	}
 	if err := appScheduler.AttachDB(db.SQL); err != nil {
 		log.Printf("Scheduler persistence unavailable: %v", err)
 	}
@@ -684,7 +726,7 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 		appScheduler.DisableTask("healthcheck_self")
 	}
 	appScheduler.Start()
-	if bool(cfg.Server.GeoIP.Enabled) && (geoIPSchedule.Enabled == nil || *geoIPSchedule.Enabled) {
+	if geoIPSchedule.Enabled == nil || *geoIPSchedule.Enabled {
 		go func() {
 			if err := appScheduler.RunNow("geoip_update"); err != nil {
 				log.Printf("GeoIP database update failed: %v", err)
@@ -721,6 +763,7 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 			log.Printf("configuration reload failed; keeping current server settings: %v", reloadErr)
 			return
 		}
+		srv.SetRestartRequired(restartChanges)
 		for _, key := range candidate.GeneratedSecrets {
 			if err := logging.RecordAudit(logging.AuditRecord{Event: "config.secret_generated", Category: "config", Severity: "info", Actor: logging.AuditActor{Type: "system"}, Target: map[string]any{"type": "config_secret", "id": key}, Details: map[string]any{"key": key}, Result: "success"}); err != nil {
 				log.Printf("generated secret audit event failed key=%q", key)
@@ -735,7 +778,7 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 			log.Printf("scheduler configuration reload failed: %v", scheduleErr)
 		}
 		geoIPTask := candidate.Server.Scheduler.Tasks["geoip_update"]
-		if bool(candidate.Server.GeoIP.Enabled) && (geoIPTask.Enabled == nil || *geoIPTask.Enabled) {
+		if geoIPTask.Enabled == nil || *geoIPTask.Enabled {
 			appScheduler.EnableTask("geoip_update")
 		} else {
 			appScheduler.DisableTask("geoip_update")
@@ -763,15 +806,6 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 					log.Printf("Blocklist reload failed: %v", err)
 				}
 			}()
-		}
-		if previousConfig == nil || previousConfig.Server.GeoIP.Enabled != candidate.Server.GeoIP.Enabled {
-			if candidate.Server.GeoIP.Enabled {
-				go func() {
-					if err := appScheduler.RunNow("geoip_update"); err != nil {
-						log.Printf("GeoIP reload failed: %v", err)
-					}
-				}()
-			}
 		}
 		liveConfig.Store(candidate)
 		if err := logging.RecordAudit(logging.AuditRecord{Event: "config.reloaded", Category: "config", Severity: "info", Actor: logging.AuditActor{Type: "system"}, Details: map[string]any{"restart_required": restartChanges}, Result: "success"}); err != nil {
@@ -1087,6 +1121,7 @@ func waitForServerReady(ctx context.Context, listener net.Listener, cfg *config.
 func shutdownServer(sig os.Signal, srv *server.Server, appScheduler *scheduler.Scheduler, schedulerLog *os.File, accessLogFile **os.File, accessLogMu *sync.Mutex, db *sql.DB, configWatcher *config.Watcher, pidFile string, pid int, startedAt time.Time) error {
 	var shutdownErrors []error
 	if srv != nil {
+		srv.SetShuttingDown()
 		if err := srv.SendOperatorEvent("shutdown", "INFO", "application stopped", "shutdown:"+time.Now().UTC().Format(time.RFC3339), map[string]string{"reason": sig.String()}); err != nil {
 			log.Printf("shutdown notification failed: %v", err)
 		}

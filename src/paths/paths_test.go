@@ -54,6 +54,24 @@ func TestEnsureDirAndEnsureDirs(t *testing.T) {
 	}
 }
 
+func TestEnsureRuntimeDirectoriesCreatesCacheTemporaryDirectory(t *testing.T) {
+	base := t.TempDir()
+	directories := Directories{
+		Config: filepath.Join(base, "config"),
+		Data:   filepath.Join(base, "data"),
+		Cache:  filepath.Join(base, "cache"),
+		Logs:   filepath.Join(base, "logs"),
+		Backup: filepath.Join(base, "backup"),
+		DB:     filepath.Join(base, "db"),
+	}
+	if err := EnsureRuntimeDirectories(directories); err != nil {
+		t.Fatalf("EnsureRuntimeDirectories() error = %v", err)
+	}
+	if info, err := os.Stat(filepath.Join(directories.Cache, "tmp")); err != nil || !info.IsDir() {
+		t.Fatalf("cache temporary directory was not created: %v", err)
+	}
+}
+
 func TestEnsureDirsFailsOnFirstError(t *testing.T) {
 	base := t.TempDir()
 	blocker := filepath.Join(base, "blocker")

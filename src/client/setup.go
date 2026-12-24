@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -42,8 +43,35 @@ func promptForServerURL(input io.Reader, out io.Writer, lang string) (string, er
 	}
 }
 
+func domainServerURL(domain, port string) string {
+	domain = strings.TrimSpace(strings.SplitN(domain, ",", 2)[0])
+	parsed, err := url.Parse(domain)
+	if err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") {
+		return strings.TrimRight(domain, "/")
+	}
+	if port != "" {
+		if port == "80" {
+			return "http://" + domain + ":" + port
+		}
+		return "https://" + domain + ":" + port
+	}
+	return "https://" + domain
+}
+
+func safeServerAddress(serverURL string) string {
+	parsed, err := url.Parse(serverURL)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return "configured server"
+	}
+	return parsed.Scheme + "://" + parsed.Host
+}
+
+func serverResolutionError(serverURL string, err error) error {
+	return fmt.Errorf("%s: %w", safeServerAddress(serverURL), err)
+}
+
 func testServerConnection(serverURL, lang string) error {
-	requestURL, err := endpointURL(serverURL, "/api/v1/server/healthz", lang)
+	requestURL, err := endpointURL(serverURL, "/api/autodiscover", lang)
 	if err != nil {
 		return err
 	}
@@ -52,6 +80,7 @@ func testServerConnection(serverURL, lang string) error {
 		return cliError(lang, "operation_failed", map[string]string{"operation": "create connection test", "error": err.Error()})
 	}
 	request.Header.Set("Accept-Language", lang)
+	request.Header.Set("Accept", "application/json")
 	request.Header.Set("User-Agent", projectName+"-cli/"+Version)
 	response, err := (&http.Client{Timeout: 10 * time.Second}).Do(request)
 	if err != nil {
@@ -60,6 +89,25 @@ func testServerConnection(serverURL, lang string) error {
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		return cliError(lang, "http_status", map[string]string{"status": strconv.Itoa(response.StatusCode)})
+	}
+	var discovery struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Name string `json:"name"`
+		} `json:"data"`
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&discovery); err != nil {
+		return cliError(lang, "server_url", nil)
+	}
+	name := discovery.Name
+	if discovery.OK {
+		name = discovery.Data.Name
+	} else if discovery.Data.Name != "" {
+		return cliError(lang, "server_url", nil)
+	}
+	if name != projectName {
+		return cliError(lang, "server_url", nil)
 	}
 	return nil
 }

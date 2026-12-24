@@ -16,23 +16,29 @@ timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck --netwo
 mkdir -p "$TEST_DIR/config"
 cat >"$TEST_DIR/config/server.yml" <<'EOF'
 server:
+  tor:
+    expose: true
+  i2p:
+    expose: true
   rate_limit:
     read:
-      requests: 10000
+      requests: 1000000
       window: 60
     write:
-      requests: 10000
+      requests: 1000000
       window: 60
     health:
-      requests: 10000
+      requests: 1000000
       window: 60
     strict:
-      requests: 100
+      requests: 1000000
       window: 900
     auth_failures:
-      requests: 100
+      requests: 1000000
       window: 900
-    global_burst: 20000
+    global_burst: 2000000
+  scheduler:
+    enabled: false
 EOF
 start_test_server
 
@@ -61,8 +67,8 @@ CHROME_IP=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAdd
 timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck --network "$TEST_NETWORK" --name "$(new_container_name)" --add-host "anime.localhost:$SERVER_IP" --memory=4g --cpus=2 \
   -v "$PROJECT_DIR:/app:ro" \
   -v "$TEST_DIR/config:/test-config:ro" \
-  -v "$TEST_DIR/go-cache:/usr/local/share/go/pkg/mod" \
-  -v "$TEST_DIR/go-build:/usr/local/share/go/cache" \
+  -v "$GO_CACHE:/usr/local/share/go/pkg/mod" \
+  -v "$GO_BUILD:/usr/local/share/go/cache" \
   -w /app -e GOFLAGS=-buildvcs=false \
   -e E2E_BASE_URL="http://$SERVER_IP:8080" -e E2E_BROWSER_URL="http://anime.localhost:8080" -e E2E_CHROME_URL="ws://$CHROME_IP:9222" -e E2E_CONFIG_DIR=/test-config \
   casjaysdev/go:latest go test "${E2E_TEST_ARGS[@]}" ./tests/e2e/...

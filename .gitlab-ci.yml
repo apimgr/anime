@@ -30,17 +30,23 @@ stages:
     # NOTE: all tooling (git, bash, govulncheck, cyclonedx-gomod, etc.) is pre-installed
     # in casjaysdev/go:latest — never `apk add` or `go install` inside a CI job.
     - export VERSION="${CI_COMMIT_TAG#v}"
+    - export VERSION="${VERSION#V}"
     - export COMMIT_ID="${CI_COMMIT_SHA:0:7}"
     - export BUILD_EPOCH="$(date -u +%s)"
     - export BUILD_DATE="$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")"
     # OFFICIAL_SITE (optional): site.txt wins; otherwise use CI/CD Variables or leave empty
     # Never guess or assume - must be explicitly defined by user
     - |
-      if [ -f site.txt ]; then
-        export OFFICIAL_SITE="$(cat site.txt)"
-      else
-        export OFFICIAL_SITE="${OFFICIAL_SITE:-}"
+      SITE_URL="${OFFICIAL_SITE:-}"
+      if [ -f site.txt ]; then SITE_URL="$(head -n 1 site.txt)"; fi
+      case "$SITE_URL" in *$'\n'*|*$'\r'*) echo "OFFICIAL_SITE must be one line" >&2; exit 1 ;; esac
+      case "$SITE_URL" in ''|http://*|https://*) ;; *) echo "OFFICIAL_SITE must be an http(s) URL" >&2; exit 1 ;; esac
+      if [ -n "$SITE_URL" ]; then
+        if printf '%s' "$SITE_URL" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "OFFICIAL_SITE has characters outside a URL" >&2; exit 1; fi
+        SITE_AUTHORITY=${SITE_URL#http://}; SITE_AUTHORITY=${SITE_AUTHORITY#https://}; SITE_AUTHORITY=${SITE_AUTHORITY%%[/?#]*}
+        if [ -z "$SITE_AUTHORITY" ]; then echo "OFFICIAL_SITE must include a host" >&2; exit 1; fi
       fi
+      export OFFICIAL_SITE="$SITE_URL"
     - export LDFLAGS="-s -w -X 'main.Version=${VERSION}' -X 'main.CommitID=${COMMIT_ID}' -X 'main.BuildEpoch=${BUILD_EPOCH}' -X 'main.OfficialSite=${OFFICIAL_SITE}'"
 
 # =============================================================================
@@ -61,7 +67,7 @@ build:linux-amd64:
     # variables or dotenv exported by an UPSTREAM job, never its own; this
     # job only runs on tag pipelines (see rules: below) so CI_COMMIT_TAG is
     # always set here, but the guard keeps release.env empty on any other trigger
-    - if [ -n "$CI_COMMIT_TAG" ]; then echo "RELEASE_VERSION=${CI_COMMIT_TAG#v}" > release.env; fi
+    - if [ -n "$CI_COMMIT_TAG" ]; then RELEASE_VERSION="${CI_COMMIT_TAG#v}"; RELEASE_VERSION="${RELEASE_VERSION#V}"; echo "RELEASE_VERSION=${RELEASE_VERSION}" > release.env; fi
   artifacts:
     paths:
       - ${PROJECT_NAME}-linux-amd64*
@@ -69,7 +75,7 @@ build:linux-amd64:
       dotenv: release.env
     expire_in: 1 week
   rules:
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+/
 
 build:linux-arm64:
   <<: *go-build
@@ -85,7 +91,7 @@ build:linux-arm64:
       - ${PROJECT_NAME}-linux-arm64*
     expire_in: 1 week
   rules:
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+/
 
 build:darwin-amd64:
   <<: *go-build
@@ -101,7 +107,7 @@ build:darwin-amd64:
       - ${PROJECT_NAME}-darwin-amd64*
     expire_in: 1 week
   rules:
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+/
 
 build:darwin-arm64:
   <<: *go-build
@@ -117,7 +123,7 @@ build:darwin-arm64:
       - ${PROJECT_NAME}-darwin-arm64*
     expire_in: 1 week
   rules:
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+/
 
 build:windows-amd64:
   <<: *go-build
@@ -133,7 +139,7 @@ build:windows-amd64:
       - ${PROJECT_NAME}-windows-amd64*.exe
     expire_in: 1 week
   rules:
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+/
 
 build:windows-arm64:
   <<: *go-build
@@ -149,7 +155,7 @@ build:windows-arm64:
       - ${PROJECT_NAME}-windows-arm64*.exe
     expire_in: 1 week
   rules:
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+/
 
 build:freebsd-amd64:
   <<: *go-build
@@ -165,7 +171,7 @@ build:freebsd-amd64:
       - ${PROJECT_NAME}-freebsd-amd64*
     expire_in: 1 week
   rules:
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+/
 
 build:freebsd-arm64:
   <<: *go-build
@@ -181,7 +187,7 @@ build:freebsd-arm64:
       - ${PROJECT_NAME}-freebsd-arm64*
     expire_in: 1 week
   rules:
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+/
 
 # =============================================================================
 # TEST
@@ -192,9 +198,9 @@ test:
   stage: test
   script:
     - |
-      mkdir -p "${TMPDIR:-/tmp}/${PROJECT_ORG}"
-      COVDIR=$(mktemp -d "${TMPDIR:-/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}-XXXXXX")
-      trap 'rm -rf "$COVDIR"' EXIT
+      mkdir -p "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs"
+      COVDIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs/${INTERNAL_NAME}-XXXXXX")
+      trap 'rm -r -- "$COVDIR"' EXIT
       mkdir -p "$COVDIR/data"
       TMPDIR="$COVDIR" go test -v -cover ./... -args -test.gocoverdir="$COVDIR/data"
       go tool covdata textfmt -i="$COVDIR/data" -o="$COVDIR/coverage.out"
@@ -203,7 +209,7 @@ test:
       awk -v coverage="$COVERAGE" 'BEGIN { exit !(coverage >= 60) }'
   coverage: '/Coverage: \d+\.\d+%/'
   rules:
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+/
     - if: $CI_COMMIT_BRANCH == "main"
     - if: $CI_COMMIT_TAG =~ /-beta$/
 
@@ -218,7 +224,7 @@ lint:
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+/
     - if: $CI_COMMIT_BRANCH
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
 
@@ -226,24 +232,18 @@ coverage:
   <<: *go-build
   stage: test
   script:
-    - mkdir -p "${TMPDIR:-/tmp}/${PROJECT_ORG}"
-    - COVDIR=$(mktemp -d "${TMPDIR:-/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}-XXXXXX")
-    - trap 'rm -rf "$COVDIR"' EXIT
+    - mkdir -p "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs"
+    - COVDIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs/${INTERNAL_NAME}-XXXXXX")
+    - trap 'rm -r -- "$COVDIR"' EXIT
     - mkdir -p "$COVDIR/data"
     - TMPDIR="$COVDIR" go test -buildvcs=false -cover ./... -args -test.gocoverdir="$COVDIR/data"
     - go tool covdata textfmt -i="$COVDIR/data" -o="$COVDIR/coverage.out"
     - PCT=$(go tool cover -func="$COVDIR/coverage.out" | awk '/^total:/ {gsub("%", "", $3); print int($3)}')
     - test "$PCT" -ge 60 || { echo "coverage ${PCT}% is below 60%" >&2; exit 1; }
-    - cp "$COVDIR/coverage.out" coverage.out
-  artifacts:
-    when: always
-    paths:
-      - coverage.out
-    expire_in: 30 days
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+/
     - if: $CI_COMMIT_BRANCH
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
 
@@ -254,7 +254,7 @@ vuln-scan:
     - govulncheck ./...
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+/
     - if: $CI_COMMIT_BRANCH
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
 
@@ -272,7 +272,7 @@ secret-scan:
       fi
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+/
     - if: $CI_COMMIT_BRANCH
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
 
@@ -286,7 +286,7 @@ workflow-policy:
       if grep -RnE 'pull_request_target' .github/ .gitea/ .forgejo/ 2>/dev/null; then exit 1; fi
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+/
     - if: $CI_COMMIT_BRANCH
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
 
@@ -307,7 +307,7 @@ image-scan:
     - docker run --rm --network host -e DOCKER_HOST=tcp://docker:2376 -e DOCKER_TLS_VERIFY=1 -e DOCKER_CERT_PATH=/certs/client -v "$DOCKER_CERT_PATH:/certs/client:ro" aquasec/trivy:0.70.0@sha256:be1190afcb28352bfddc4ddeb71470835d16462af68d310f9f4bca710961a41e image --exit-code 1 --severity CRITICAL,HIGH local/scan-target:devel
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+/
     - if: $CI_COMMIT_BRANCH
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
 
@@ -394,7 +394,7 @@ release:
         - name: "sha512.txt"
           url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/sha512.txt?job=release"
   rules:
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+/
 
 # =============================================================================
 # BETA BUILDS (Push of a *-beta tag)
@@ -405,11 +405,22 @@ build:beta:
   stage: build
   before_script:
     # All tooling is pre-installed in casjaysdev/go:latest — never `apk add` in a CI job
-    - export VERSION="${CI_COMMIT_TAG}"
+    - export VERSION="${CI_COMMIT_TAG#v}"
+    - export VERSION="${VERSION#V}"
     - export COMMIT_ID="${CI_COMMIT_SHA:0:7}"
     - export BUILD_EPOCH="$(date -u +%s)"
     - export BUILD_DATE="$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")"
-    - if [ -f site.txt ]; then export OFFICIAL_SITE="$(cat site.txt)"; else export OFFICIAL_SITE="${OFFICIAL_SITE:-}"; fi
+    - |
+      SITE_URL="${OFFICIAL_SITE:-}"
+      if [ -f site.txt ]; then SITE_URL="$(head -n 1 site.txt)"; fi
+      case "$SITE_URL" in *$'\n'*|*$'\r'*) echo "OFFICIAL_SITE must be one line" >&2; exit 1 ;; esac
+      case "$SITE_URL" in ''|http://*|https://*) ;; *) echo "OFFICIAL_SITE must be an http(s) URL" >&2; exit 1 ;; esac
+      if [ -n "$SITE_URL" ]; then
+        if printf '%s' "$SITE_URL" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "OFFICIAL_SITE has characters outside a URL" >&2; exit 1; fi
+        SITE_AUTHORITY=${SITE_URL#http://}; SITE_AUTHORITY=${SITE_AUTHORITY#https://}; SITE_AUTHORITY=${SITE_AUTHORITY%%[/?#]*}
+        if [ -z "$SITE_AUTHORITY" ]; then echo "OFFICIAL_SITE must include a host" >&2; exit 1; fi
+      fi
+      export OFFICIAL_SITE="$SITE_URL"
     - export LDFLAGS="-s -w -X 'main.Version=${VERSION}' -X 'main.CommitID=${COMMIT_ID}' -X 'main.BuildEpoch=${BUILD_EPOCH}' -X 'main.OfficialSite=${OFFICIAL_SITE}'"
   script:
     # Build all 8 platforms
@@ -459,7 +470,17 @@ build:devel:
     - echo "RELEASE_VERSION=${COMMIT_ID}" > release.env
     - export BUILD_EPOCH="$(date -u +%s)"
     - export BUILD_DATE="$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")"
-    - if [ -f site.txt ]; then export OFFICIAL_SITE="$(cat site.txt)"; else export OFFICIAL_SITE="${OFFICIAL_SITE:-}"; fi
+    - |
+      SITE_URL="${OFFICIAL_SITE:-}"
+      if [ -f site.txt ]; then SITE_URL="$(head -n 1 site.txt)"; fi
+      case "$SITE_URL" in *$'\n'*|*$'\r'*) echo "OFFICIAL_SITE must be one line" >&2; exit 1 ;; esac
+      case "$SITE_URL" in ''|http://*|https://*) ;; *) echo "OFFICIAL_SITE must be an http(s) URL" >&2; exit 1 ;; esac
+      if [ -n "$SITE_URL" ]; then
+        if printf '%s' "$SITE_URL" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "OFFICIAL_SITE has characters outside a URL" >&2; exit 1; fi
+        SITE_AUTHORITY=${SITE_URL#http://}; SITE_AUTHORITY=${SITE_AUTHORITY#https://}; SITE_AUTHORITY=${SITE_AUTHORITY%%[/?#]*}
+        if [ -z "$SITE_AUTHORITY" ]; then echo "OFFICIAL_SITE must include a host" >&2; exit 1; fi
+      fi
+      export OFFICIAL_SITE="$SITE_URL"
     - export LDFLAGS="-s -w -X 'main.Version=${VERSION}' -X 'main.CommitID=${COMMIT_ID}' -X 'main.BuildEpoch=${BUILD_EPOCH}' -X 'main.OfficialSite=${OFFICIAL_SITE}'"
   script:
     # Build all 8 platforms
@@ -506,6 +527,7 @@ sbom:release:
     - test
   before_script:
     - export VERSION="${CI_COMMIT_TAG#v}"
+    - export VERSION="${VERSION#V}"
   script:
     - cyclonedx-gomod mod -json -output "${PROJECT_NAME}-${VERSION}-sbom.cdx.json"
   artifacts:
@@ -513,7 +535,7 @@ sbom:release:
       - ${PROJECT_NAME}-*-sbom.cdx.json
     expire_in: 1 week
   rules:
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+/
 
 sbom:beta:
   image: $BUILD_IMAGE
@@ -710,10 +732,12 @@ docker:build:
       # Determine version and tags based on trigger
       if [ -n "$CI_COMMIT_TAG" ]; then
         if [[ "$CI_COMMIT_TAG" == *-beta ]]; then
-          VERSION="$CI_COMMIT_TAG"
+          VERSION="${CI_COMMIT_TAG#v}"
+          VERSION="${VERSION#V}"
           TAGS="-t $CI_REGISTRY_IMAGE:beta -t $CI_REGISTRY_IMAGE:${CI_COMMIT_SHA:0:7}"
         else
           VERSION="${CI_COMMIT_TAG#v}"
+          VERSION="${VERSION#V}"
           YYMM=$(date +%y%m)
           TAGS="-t $CI_REGISTRY_IMAGE:$VERSION -t $CI_REGISTRY_IMAGE:latest -t $CI_REGISTRY_IMAGE:$YYMM -t $CI_REGISTRY_IMAGE:${CI_COMMIT_SHA:0:7}"
         fi
@@ -722,7 +746,16 @@ docker:build:
         TAGS="-t $CI_REGISTRY_IMAGE:${CI_COMMIT_SHA:0:7}"
       fi
       BUILD_EPOCH="$(date -u +%s)"
-      if [ -f site.txt ]; then OFFICIAL_SITE="$(cat site.txt)"; else OFFICIAL_SITE="${OFFICIAL_SITE:-}"; fi
+      SITE_URL="${OFFICIAL_SITE:-}"
+      if [ -f site.txt ]; then SITE_URL="$(head -n 1 site.txt)"; fi
+      case "$SITE_URL" in *$'\n'*|*$'\r'*) echo "OFFICIAL_SITE must be one line" >&2; exit 1 ;; esac
+      case "$SITE_URL" in ''|http://*|https://*) ;; *) echo "OFFICIAL_SITE must be an http(s) URL" >&2; exit 1 ;; esac
+      if [ -n "$SITE_URL" ]; then
+        if printf '%s' "$SITE_URL" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "OFFICIAL_SITE has characters outside a URL" >&2; exit 1; fi
+        SITE_AUTHORITY=${SITE_URL#http://}; SITE_AUTHORITY=${SITE_AUTHORITY#https://}; SITE_AUTHORITY=${SITE_AUTHORITY%%[/?#]*}
+        if [ -z "$SITE_AUTHORITY" ]; then echo "OFFICIAL_SITE must include a host" >&2; exit 1; fi
+      fi
+      OFFICIAL_SITE="$SITE_URL"
       BUILD_DATE="$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")"
     - |
       # Build multi-arch with OCI labels and manifest annotations
@@ -772,7 +805,7 @@ docker:build:
       docker pull "$CI_REGISTRY_IMAGE:${CI_COMMIT_SHA:0:7}"
       ./tests/image_check.sh "$CI_REGISTRY_IMAGE:${CI_COMMIT_SHA:0:7}"
   rules:
-    - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
+    - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+/
     - if: $CI_COMMIT_BRANCH == "main"
     - if: $CI_COMMIT_TAG =~ /-beta$/
 
@@ -800,7 +833,16 @@ docker:devel:
     - |
       BUILD_EPOCH="$(date -u +%s)"
       VERSION="${CI_COMMIT_SHA:0:7}"
-      if [ -f site.txt ]; then OFFICIAL_SITE="$(cat site.txt)"; else OFFICIAL_SITE="${OFFICIAL_SITE:-}"; fi
+      SITE_URL="${OFFICIAL_SITE:-}"
+      if [ -f site.txt ]; then SITE_URL="$(head -n 1 site.txt)"; fi
+      case "$SITE_URL" in *$'\n'*|*$'\r'*) echo "OFFICIAL_SITE must be one line" >&2; exit 1 ;; esac
+      case "$SITE_URL" in ''|http://*|https://*) ;; *) echo "OFFICIAL_SITE must be an http(s) URL" >&2; exit 1 ;; esac
+      if [ -n "$SITE_URL" ]; then
+        if printf '%s' "$SITE_URL" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "OFFICIAL_SITE has characters outside a URL" >&2; exit 1; fi
+        SITE_AUTHORITY=${SITE_URL#http://}; SITE_AUTHORITY=${SITE_AUTHORITY#https://}; SITE_AUTHORITY=${SITE_AUTHORITY%%[/?#]*}
+        if [ -z "$SITE_AUTHORITY" ]; then echo "OFFICIAL_SITE must include a host" >&2; exit 1; fi
+      fi
+      OFFICIAL_SITE="$SITE_URL"
       BUILD_DATE="$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")"
     - |
       docker buildx build \

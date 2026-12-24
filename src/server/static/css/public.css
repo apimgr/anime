@@ -1,0 +1,5 @@
+@layer pages {
+.page-home > .container {
+  padding-block: var(--space-10);
+}
+}

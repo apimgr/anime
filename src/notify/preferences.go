@@ -19,6 +19,7 @@ var defaultEmailEvents = map[string]bool{
 	"scheduler_error": true, "update_available": false,
 	"update_installed": true, "update_failed": true, "update_staged": true,
 	"database_error": true, "disk_low": true,
+	"maintenance_entered": true, "self_healing_exhausted": true, "maintenance_recovered": true,
 }
 
 // EmailEnabled reports whether the configured per-event switch allows email.

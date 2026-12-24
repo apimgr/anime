@@ -9,8 +9,9 @@ import (
 	"github.com/gorilla/mux"
 )
 
-var apiMethodPattern = regexp.MustCompile(`^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)(,\s*(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS))*$`)
-var apiSingleMethodPattern = regexp.MustCompile(`^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$`)
+var apiMethodPattern = regexp.MustCompile(`^(GET|POST|PUT|PATCH|DELETE)(\s*[,/]\s*(GET|POST|PUT|PATCH|DELETE))*$`)
+var apiOperationMethodPattern = regexp.MustCompile(`^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$`)
+var apiMethodSeparatorPattern = regexp.MustCompile(`\s*[,/]\s*`)
 var apiPathAlternatives = regexp.MustCompile(`\{([^{}]*,[^{}]*)\}`)
 var apiPathPattern = regexp.MustCompile("`([^`]+)`")
 
@@ -51,7 +52,7 @@ func TestAPIRouteContractDrift(t *testing.T) {
 			continue
 		}
 		for method := range operations {
-			if apiMethodPattern.MatchString(strings.ToUpper(method)) {
+			if apiOperationMethodPattern.MatchString(strings.ToUpper(method)) {
 				addContractMethod(openAPI, path, strings.ToUpper(method))
 				if operation, ok := operations[method].(map[string]interface{}); ok {
 					if _, ok := operation["x-mounted-when"]; ok {
@@ -134,8 +135,8 @@ func TestAPIRouteContractDrift(t *testing.T) {
 }
 
 func isContractAPIRoute(path string) bool {
-	return strings.HasPrefix(path, "/api/") || path == "/api" || path == "/api/v1" ||
-		strings.HasPrefix(path, "/cli/binaries/") || path == "/mcp" || path == "/graphql"
+	return strings.HasPrefix(path, "/api/") || path == "/api/v1" ||
+		strings.HasPrefix(path, "/cli/binaries/") || path == "/mcp"
 }
 
 func addContractMethod(routes map[string]map[string]bool, path, method string) {
@@ -188,8 +189,8 @@ func parseAITemplateRoutes(ai string) map[string]bool {
 		if len(cells) < 4 {
 			continue
 		}
-		method := strings.TrimSpace(cells[2])
-		if !apiSingleMethodPattern.MatchString(method) {
+		methods := strings.TrimSpace(cells[2])
+		if !apiMethodPattern.MatchString(methods) {
 			continue
 		}
 		for _, pathMatch := range apiPathPattern.FindAllStringSubmatch(strings.TrimSpace(cells[1]), -1) {
@@ -200,7 +201,9 @@ func parseAITemplateRoutes(ai string) map[string]bool {
 			for _, candidate := range expandContractPath(path) {
 				for _, expanded := range expandOptionalContractPath(candidate) {
 					if isContractAPIRoute(expanded) {
-						routes[method+" "+expanded] = true
+						for _, method := range apiMethodSeparatorPattern.Split(methods, -1) {
+							routes[strings.TrimSpace(method)+" "+expanded] = true
+						}
 					}
 				}
 			}

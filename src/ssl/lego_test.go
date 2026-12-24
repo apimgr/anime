@@ -1,11 +1,14 @@
 package ssl
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -16,6 +19,34 @@ import (
 	"github.com/go-acme/lego/v4/certificate"
 	"github.com/go-acme/lego/v4/registration"
 )
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return fn(request)
+}
+
+func TestContextTransportCancelsACMERequest(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	transport := contextTransport{ctx: ctx, base: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		<-request.Context().Done()
+		return nil, request.Context().Err()
+	})}
+	result := make(chan error, 1)
+	go func() {
+		_, err := transport.RoundTrip(httptest.NewRequest(http.MethodGet, "https://example.test", nil))
+		result <- err
+	}()
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("RoundTrip() error = %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("ACME request did not honor the renewal context")
+	}
+}
 
 func TestChallengeStoreAndHTTPChallengeHandler(t *testing.T) {
 	store := newChallengeStore()

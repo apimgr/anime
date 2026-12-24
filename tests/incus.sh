@@ -34,9 +34,9 @@ INTERNAL_ORG=${INTERNAL_ORG:-$PROJECT_ORG}
 random_suffix() { od -An -N4 -tx1 /dev/urandom | tr -d ' \n'; }
 CONTAINER_PREFIX="${PROJECT_NAME}-$(random_suffix)"
 CONTAINERS=()
-TEMP_BASE=${TMPDIR:-/tmp}
-mkdir -p "$TEMP_BASE/$PROJECT_ORG"
-TEST_DIR=$(mktemp -d "$TEMP_BASE/$PROJECT_ORG/$INTERNAL_NAME-XXXXXX")
+PROJECT_TMP_DIR=${PROJECT_TMP_DIR:-${TMPDIR:-$HOME/.local/tmp}/$PROJECT_ORG/$INTERNAL_NAME}
+mkdir -p "$PROJECT_TMP_DIR/runs"
+TEST_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/$INTERNAL_NAME-XXXXXX")
 
 # Incus images, one per init system: systemd uses the latest Debian stable, OpenRC uses the
 # latest stable Alpine release (update both when new stable releases ship)
@@ -58,7 +58,7 @@ INCUS_RUN_TIMEOUT="${INCUS_RUN_TIMEOUT:-3600}"
 cleanup() {
   local c
   for c in "${CONTAINERS[@]}"; do timeout "$INCUS_OP_TIMEOUT" incus delete "$c" --force 2>/dev/null || true; done
-  rm -rf "$TEST_DIR"
+  if [[ -d "$TEST_DIR" ]]; then rm -r -- "$TEST_DIR"; fi
 }
 trap cleanup EXIT INT TERM
 
@@ -75,8 +75,8 @@ assert_no_project_instances || exit 1
 
 # Build only the host-platform debug binaries directly in the toolchain container.
 BIN_DIR="$TEST_DIR/bin"
-GO_CACHE_DIR=${GO_CACHE:-"$HOME/go/pkg/mod"}
-GO_BUILD_DIR=${GO_BUILD:-"$HOME/.cache/go-build/$PROJECT_NAME"}
+GO_CACHE_DIR=${GO_CACHE:-"$PROJECT_TMP_DIR/go/mod"}
+GO_BUILD_DIR=${GO_BUILD:-"$PROJECT_TMP_DIR/go/build"}
 mkdir -p "$BIN_DIR" "$GO_CACHE_DIR" "$GO_BUILD_DIR"
 timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck \
   --name "${PROJECT_NAME}-$(random_suffix)" --memory=4g --cpus=2 \
@@ -157,22 +157,22 @@ svc_stopped() { ! svc_active; }
 run_operator_auth_tests() {
     local data_root="/var/lib/${INTERNAL_ORG}/${INTERNAL_NAME}" conf_root="/etc/${INTERNAL_ORG}/${INTERNAL_NAME}"
     local logs_root="/var/log/${INTERNAL_ORG}/${INTERNAL_NAME}"
-    local debug_dir="${TMPDIR:-/tmp}/${INTERNAL_ORG}/${INTERNAL_NAME}" debug_log operator_token primary_token linked_response route=/api/v1/debug/routes status
+    local debug_dir debug_log operator_token primary_token linked_response route=/debug/routes status
     local debug_port
     AUTH_FAILURE_REASON=""
     umask 077
-    mkdir -p "$debug_dir"
+    debug_dir=$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-debug-XXXXXX")
     chmod 700 "$debug_dir"
     debug_log="$debug_dir/debug-auth.log"
     debug_port=$(port)
     "${PROJECT_NAME}" --debug --address 127.0.0.1 --port "$debug_port" --config "$conf_root" --data "$data_root" --log "$logs_root" >"$debug_log" 2>&1 &
     local debug_pid=$!
-    trap 'trap - RETURN; kill "$debug_pid" 2>/dev/null || true; wait "$debug_pid" 2>/dev/null || true; "${PROJECT_NAME}" --service start || fail "service failed to start after auth test"; check "service active after auth test" wait_for 30 svc_active; check "health endpoint answers after auth test" wait_for 60 healthz_up; rm -f "$debug_log"; rmdir "$debug_dir" 2>/dev/null || true' RETURN
+    trap 'trap - RETURN; kill "$debug_pid" 2>/dev/null || true; wait "$debug_pid" 2>/dev/null || true; "${PROJECT_NAME}" --service start || fail "service failed to start after auth test"; check "service active after auth test" wait_for 30 svc_active; check "health endpoint answers after auth test" wait_for 60 healthz_up; rm -- "$debug_log"; rmdir "$debug_dir"' RETURN
     wait_for 60 healthz_up || { AUTH_FAILURE_REASON='debug server did not start'; fail "$AUTH_FAILURE_REASON"; return; }
     operator_token=$(awk '/^server:/ {inside=1; next} inside && /^[^[:space:]]/ {exit} inside && /^[[:space:]]+token:/ {sub(/^[[:space:]]+token:[[:space:]]*/, ""); print; exit}' "$conf_root/secrets.yml")
     [[ "$operator_token" == adm_* ]] || { AUTH_FAILURE_REASON='operator token is missing from secrets.yml'; fail "$AUTH_FAILURE_REASON"; return; }
-    primary_token=$(curl -q -LSsf --max-time 10 -H 'Content-Type: application/json' -d '{}' "http://localhost:$(port)/api/v1/server/preferences/tokens/primary" | jq -er '.data.owner_token') || { AUTH_FAILURE_REASON='primary owner token could not be issued'; fail "$AUTH_FAILURE_REASON"; return; }
-    linked_response=$(curl -q -LSsf --max-time 10 -X POST -H "Authorization: Bearer $primary_token" -H 'Content-Type: application/json' -d '{"name":"incus-linked"}' "http://localhost:$(port)/api/v1/server/preferences/tokens") || { AUTH_FAILURE_REASON='linked owner token could not be issued'; fail "$AUTH_FAILURE_REASON"; return; }
+    primary_token=$(curl -q -LSsf --max-time 10 -H 'Accept: application/json' -H 'Content-Type: application/json' -d '{}' "http://localhost:$(port)/api/v1/server/preferences/tokens/primary" | jq -er '.data.owner_token') || { AUTH_FAILURE_REASON='primary owner token could not be issued'; fail "$AUTH_FAILURE_REASON"; return; }
+    linked_response=$(curl -q -LSsf --max-time 10 -X POST -H "Authorization: Bearer $primary_token" -H 'Accept: application/json' -H 'Content-Type: application/json' -d '{"name":"incus-linked"}' "http://localhost:$(port)/api/v1/server/preferences/tokens") || { AUTH_FAILURE_REASON='linked owner token could not be issued'; fail "$AUTH_FAILURE_REASON"; return; }
     API_TOKEN=$(printf '%s' "$linked_response" | jq -er '.data.token') || { AUTH_FAILURE_REASON='linked owner token response was invalid'; fail "$AUTH_FAILURE_REASON"; return; }
 
     status=$(curl -q -sS -o /dev/null -w '%{http_code}' --max-time 10 "http://localhost:$(port)$route") || true
@@ -283,9 +283,8 @@ echo "=== [$INIT_MODE] Operator authentication contract ==="
 check 'service stopped before debug auth test' wait_for 30 svc_stopped
 run_operator_auth_tests
 
-TEST_TMP_BASE="${TMPDIR:-/tmp}/${INTERNAL_ORG}"
-mkdir -p "$TEST_TMP_BASE"
-TEST_TMP_DIR=$(mktemp -d "$TEST_TMP_BASE/${INTERNAL_NAME}-XXXXXX")
+TEST_TMP_DIR="$TEST_DIR/renamed-binaries"
+mkdir -p "$TEST_TMP_DIR"
 chmod 700 "$TEST_TMP_DIR"
 echo "=== Binary Rename Tests ==="
 # Binaries show the ACTUAL name in --help/--version (not hardcoded)
@@ -427,7 +426,7 @@ check "provider is none" test "$(overlay i2p provider)" = "none"
 check "checks.i2p is omitted" test "$(healthz | jq '(.checks | has("i2p"))')" = "false"
 check_not "managed i2pd process stopped after provider disable" i2pd_instance_running
 mv "${I2PD_BIN}.hidden" "$I2PD_BIN"
-rm -f "${CONF_ROOT}/server.d/50-i2p.yml"
+if [[ -f "${CONF_ROOT}/server.d/50-i2p.yml" ]]; then rm -- "${CONF_ROOT}/server.d/50-i2p.yml"; fi
 ${PROJECT_NAME} --service restart
 wait_for 60 healthz_up
 

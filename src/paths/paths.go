@@ -310,6 +310,11 @@ func EnsureRuntimeDirectories(dirs Directories) error {
 			return err
 		}
 	}
+	if dirs.Cache != "" {
+		if err := EnsureDir(filepath.Join(dirs.Cache, "tmp"), dirs.System); err != nil {
+			return err
+		}
+	}
 	if dirs.PID != "" {
 		if err := EnsureDir(filepath.Dir(dirs.PID), dirs.System); err != nil {
 			return err

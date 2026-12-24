@@ -149,9 +149,20 @@ func (s *Server) brandingVariable(r *http.Request, name string) string {
 		}
 		return BuildDate
 	case "onion_address":
+		if s.cfg == nil || !s.cfg.Server.Tor.Expose {
+			return ""
+		}
 		_, running, _, host, _ := s.overlayHealth()
 		if running && host != "" {
 			return host
+		}
+	case "i2p_address":
+		if s.cfg == nil || !s.cfg.Server.I2P.Expose {
+			return ""
+		}
+		_, _, _, _, status := s.overlayHealth()
+		if status.Running {
+			return status.Hostname
 		}
 	}
 	return ""

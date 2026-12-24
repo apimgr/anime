@@ -35,9 +35,9 @@ jobs:
         run: echo "REGISTRY=${GITEA_SERVER_URL#https://}" >> "$GITEA_ENV"
       - name: Run quality and security gates
         run: |
-          mkdir -p "${TMPDIR:-/tmp}/${PROJECT_ORG}"
-          COVDIR=$(mktemp -d "${TMPDIR:-/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}-XXXXXX")
-          trap 'rm -rf "$COVDIR"' EXIT
+          mkdir -p "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs"
+          COVDIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs/${INTERNAL_NAME}-XXXXXX")
+          trap 'rm -r -- "$COVDIR"' EXIT
           go mod download
           go generate ./src/swagger ./src/graphql
           go vet ./...
@@ -84,12 +84,16 @@ jobs:
           password: ${{ secrets.GITEA_TOKEN }}
 
       - name: Set build info
+        env:
+          SITE_FALLBACK: ${{ secrets.OFFICIAL_SITE }}
         run: |
           echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> "$GITEA_ENV"
           echo "YYMM=$(date +"%y%m")" >> "$GITEA_ENV"
           if [[ "$GITEA_REF" == refs/tags/* ]]; then
             VERSION="${GITEA_REF#refs/tags/}"
-            echo "VERSION=${VERSION#v}" >> "$GITEA_ENV"
+            VERSION="${VERSION#v}"
+            VERSION="${VERSION#V}"
+            echo "VERSION=${VERSION}" >> "$GITEA_ENV"
             echo "IS_TAG=true" >> "$GITEA_ENV"
           else
             echo "VERSION=$(git rev-parse --short=7 HEAD)" >> "$GITEA_ENV"
@@ -98,6 +102,16 @@ jobs:
           BUILD_EPOCH=$(date -u +%s)
           echo "BUILD_EPOCH=${BUILD_EPOCH}" >> "$GITEA_ENV"
           echo "BUILD_DATE=$(date -u -d "@${BUILD_EPOCH}" +%Y-%m-%dT%H:%M:%SZ)" >> "$GITEA_ENV"
+          SITE_URL="$SITE_FALLBACK"
+          if [ -f site.txt ]; then SITE_URL="$(head -n 1 site.txt)"; fi
+          case "$SITE_URL" in *$'\n'*|*$'\r'*) echo "OFFICIAL_SITE must be one line" >&2; exit 1 ;; esac
+          case "$SITE_URL" in ''|http://*|https://*) ;; *) echo "OFFICIAL_SITE must be an http(s) URL" >&2; exit 1 ;; esac
+          if [ -n "$SITE_URL" ]; then
+            if printf '%s' "$SITE_URL" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "OFFICIAL_SITE has characters outside a URL" >&2; exit 1; fi
+            SITE_AUTHORITY=${SITE_URL#http://}; SITE_AUTHORITY=${SITE_AUTHORITY#https://}; SITE_AUTHORITY=${SITE_AUTHORITY%%[/?#]*}
+            if [ -z "$SITE_AUTHORITY" ]; then echo "OFFICIAL_SITE must include a host" >&2; exit 1; fi
+          fi
+          printf 'OFFICIAL_SITE=%s\n' "$SITE_URL" >> "$GITEA_ENV"
 
       - name: Determine tags (standard)
         id: tags
@@ -131,7 +145,7 @@ jobs:
             BUILD_DATE=${{ env.BUILD_DATE }}
             BUILD_EPOCH=${{ env.BUILD_EPOCH }}
             COMMIT_ID=${{ env.COMMIT_ID }}
-            OFFICIAL_SITE=${{ secrets.OFFICIAL_SITE }}
+            OFFICIAL_SITE=${{ env.OFFICIAL_SITE }}
           labels: |
             maintainer=apimgr
             org.opencontainers.image.schema-version=${{ env.VERSION }}
@@ -205,12 +219,24 @@ jobs:
           password: ${{ secrets.GITEA_TOKEN }}
 
       - name: Set build info
+        env:
+          SITE_FALLBACK: ${{ secrets.OFFICIAL_SITE }}
         run: |
           echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> "$GITEA_ENV"
           echo "VERSION=$(git rev-parse --short=7 HEAD)" >> "$GITEA_ENV"
           BUILD_EPOCH=$(date -u +%s)
           echo "BUILD_EPOCH=${BUILD_EPOCH}" >> "$GITEA_ENV"
           echo "BUILD_DATE=$(date -u -d "@${BUILD_EPOCH}" +%Y-%m-%dT%H:%M:%SZ)" >> "$GITEA_ENV"
+          SITE_URL="$SITE_FALLBACK"
+          if [ -f site.txt ]; then SITE_URL="$(head -n 1 site.txt)"; fi
+          case "$SITE_URL" in *$'\n'*|*$'\r'*) echo "OFFICIAL_SITE must be one line" >&2; exit 1 ;; esac
+          case "$SITE_URL" in ''|http://*|https://*) ;; *) echo "OFFICIAL_SITE must be an http(s) URL" >&2; exit 1 ;; esac
+          if [ -n "$SITE_URL" ]; then
+            if printf '%s' "$SITE_URL" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "OFFICIAL_SITE has characters outside a URL" >&2; exit 1; fi
+            SITE_AUTHORITY=${SITE_URL#http://}; SITE_AUTHORITY=${SITE_AUTHORITY#https://}; SITE_AUTHORITY=${SITE_AUTHORITY%%[/?#]*}
+            if [ -z "$SITE_AUTHORITY" ]; then echo "OFFICIAL_SITE must include a host" >&2; exit 1; fi
+          fi
+          printf 'OFFICIAL_SITE=%s\n' "$SITE_URL" >> "$GITEA_ENV"
 
       - name: Build and push (devel)
         uses: docker/build-push-action@bcafcacb16a39f128d818304e6c9c0c18556b85f  # v7.1.0
@@ -226,7 +252,7 @@ jobs:
             BUILD_DATE=${{ env.BUILD_DATE }}
             BUILD_EPOCH=${{ env.BUILD_EPOCH }}
             COMMIT_ID=${{ env.COMMIT_ID }}
-            OFFICIAL_SITE=${{ secrets.OFFICIAL_SITE }}
+            OFFICIAL_SITE=${{ env.OFFICIAL_SITE }}
           labels: |
             maintainer=apimgr
             org.opencontainers.image.schema-version=${{ env.VERSION }}

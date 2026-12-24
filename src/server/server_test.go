@@ -33,6 +33,7 @@ func newTestServer(t *testing.T) *Server {
 		t.Fatalf("anime.NewService returned error: %v", err)
 	}
 	cfg := config.DefaultConfig()
+	cfg.DataDir = t.TempDir()
 	cfg.Server.Token = "adm_0123456789abcdefghijklmnopqrstuv"
 	cfg.Server.Security.EncryptionKey = base64.StdEncoding.EncodeToString(make([]byte, 32))
 	db, err := database.Open(config.DatabaseConfig{Driver: "sqlite", URL: ":memory:", Pool: config.DatabasePool{MaxOpen: 1, MaxIdle: 1}}, t.TempDir())
@@ -77,7 +78,10 @@ func TestCLIAutodiscoverAndBinaryRoute(t *testing.T) {
 	var autodiscover struct {
 		OK   bool `json:"ok"`
 		Data struct {
-			API struct {
+			Name  string `json:"name"`
+			Onion string `json:"onion"`
+			I2P   string `json:"i2p"`
+			API   struct {
 				CurrentVersion string `json:"current_version"`
 			} `json:"api"`
 			CLIMinVersion string                `json:"cli_min_version"`
@@ -87,8 +91,11 @@ func TestCLIAutodiscoverAndBinaryRoute(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &autodiscover); err != nil {
 		t.Fatalf("decode autodiscover response: %v", err)
 	}
-	if !autodiscover.OK || autodiscover.Data.API.CurrentVersion != "v1" || autodiscover.Data.CLIMinVersion != "1.0.0" {
+	if !autodiscover.OK || autodiscover.Data.Name != "anime" || autodiscover.Data.API.CurrentVersion != "v1" || autodiscover.Data.CLIMinVersion != "1.0.0" {
 		t.Fatalf("autodiscover response has invalid envelope or API metadata: %s", rec.Body.String())
+	}
+	if autodiscover.Data.Onion != "" || autodiscover.Data.I2P != "" {
+		t.Fatalf("autodiscover exposed an overlay hostname while exposure is disabled: onion=%q i2p=%q", autodiscover.Data.Onion, autodiscover.Data.I2P)
 	}
 	if version, ok := autodiscover.Data.CLIVersions["linux-amd64"]; !ok || version.Version != "1.2.3" || version.SHA256 != hex.EncodeToString(digest[:]) {
 		t.Fatalf("autodiscover response missing update metadata: %s", rec.Body.String())
@@ -162,7 +169,6 @@ func TestNewServerRoutes(t *testing.T) {
 		{"GET", "/manifest.json"},
 		{"GET", "/sw.js"},
 		{"GET", "/api/v1"},
-		{"GET", "/api"},
 		{"GET", "/api/v1/random"},
 		{"GET", "/api/v1/quotes"},
 		{"GET", "/api/v1/server/healthz"},
@@ -219,6 +225,18 @@ func TestServerRootRedirectsToAbout(t *testing.T) {
 	}
 }
 
+func TestRemovedRootAliasesReturnNotFound(t *testing.T) {
+	s := newTestServer(t)
+	for _, path := range []string{"/api", "/graphql"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		s.router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s status=%d, want %d", path, rec.Code, http.StatusNotFound)
+		}
+	}
+}
+
 func TestErrorResponsesUseThemedHTMLAndNegotiatedJSON(t *testing.T) {
 	s := newTestServer(t)
 	request := httptest.NewRequest(http.MethodGet, "/missing-page", nil)
@@ -229,15 +247,63 @@ func TestErrorResponsesUseThemedHTMLAndNegotiatedJSON(t *testing.T) {
 		t.Fatalf("HTML error status=%d content-type=%q", recorder.Code, recorder.Header().Get("Content-Type"))
 	}
 	body := recorder.Body.String()
-	if strings.Count(body, "<main") != 1 || strings.Count(body, "<h1") != 1 || !strings.Contains(body, "data-theme=\"dark\"") || !strings.Contains(body, s.cfg.Server.Branding.Title+" · MIT License") {
+	if strings.Count(body, "<main") != 1 || strings.Count(body, "<h1") != 1 || !strings.Contains(body, "data-theme=\"dark\"") || !strings.Contains(body, "Made with") {
 		t.Fatalf("HTML error did not use the shared themed shell: %s", body)
 	}
 
 	request = httptest.NewRequest(http.MethodGet, "/api/v1/missing", nil)
 	recorder = httptest.NewRecorder()
 	s.router.ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusNotFound || !strings.Contains(recorder.Header().Get("Content-Type"), "application/problem+json") || !strings.Contains(recorder.Body.String(), `"status":404`) {
+	if recorder.Code != http.StatusNotFound || !strings.Contains(recorder.Header().Get("Content-Type"), "application/json") || !strings.Contains(recorder.Body.String(), `"ok":false`) || !strings.Contains(recorder.Body.String(), `"error":"NOT_FOUND"`) {
 		t.Fatalf("API error status=%d content-type=%q body=%s", recorder.Code, recorder.Header().Get("Content-Type"), recorder.Body.String())
+	}
+}
+
+func TestRuntimeStylesheetUsesConfigStampAndToastDurations(t *testing.T) {
+	s := newTestServer(t)
+	s.cfg.Notify.WebUI.Duration = 4
+	s.cfg.Notify.WebUI.WarningDuration = 8
+	firstStamp := s.runtimeCSSStamp()
+	request := httptest.NewRequest(http.MethodGet, s.runtimeCSSURL(), nil)
+	recorder := httptest.NewRecorder()
+	s.router.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Header().Get("Content-Type"), "text/css") || !strings.Contains(recorder.Body.String(), "--toast-duration: 4s") || !strings.Contains(recorder.Body.String(), "--toast-duration-warning: 8s") {
+		t.Fatalf("runtime CSS status=%d type=%q body=%q", recorder.Code, recorder.Header().Get("Content-Type"), recorder.Body.String())
+	}
+	if recorder.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" {
+		t.Fatalf("runtime CSS cache policy=%q", recorder.Header().Get("Cache-Control"))
+	}
+	s.cfg.Notify.WebUI.Duration = 5
+	if secondStamp := s.runtimeCSSStamp(); secondStamp == firstStamp {
+		t.Fatal("runtime stylesheet stamp did not change after config changed")
+	}
+	s.cfg.WebUI.Accent = "#ff79c6"
+	accentCSS := string(s.runtimeCSS())
+	for _, expected := range []string{"--color-primary:", "--color-primary-bg:", "html.theme-light", "html.theme-auto"} {
+		if !strings.Contains(accentCSS, expected) {
+			t.Errorf("runtime stylesheet is missing configured accent rule %q: %s", expected, accentCSS)
+		}
+	}
+	darkRed, darkGreen, darkBlue := contrastAccent(255, 121, 198, 40, 42, 54, true)
+	lightRed, lightGreen, lightBlue := contrastAccent(255, 121, 198, 255, 255, 255, false)
+	if contrastRatio(darkRed, darkGreen, darkBlue, 40, 42, 54) < 4.5 || contrastRatio(lightRed, lightGreen, lightBlue, 255, 255, 255) < 4.5 {
+		t.Fatal("derived accent colors do not meet the required 4.5:1 contrast ratio")
+	}
+}
+
+func TestGeneratedExplorerThemeStylesheets(t *testing.T) {
+	s := newTestServer(t)
+	for _, name := range []string{"swagger-theme.css", "graphql-theme.css"} {
+		url := s.themeCSSURL(name)
+		request := httptest.NewRequest(http.MethodGet, url, nil)
+		recorder := httptest.NewRecorder()
+		s.router.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusOK || !strings.Contains(recorder.Header().Get("Content-Type"), "text/css") || !strings.Contains(recorder.Body.String(), "theme-dark") || !strings.Contains(recorder.Body.String(), "theme-light") {
+			t.Fatalf("%s status=%d type=%q body=%q", name, recorder.Code, recorder.Header().Get("Content-Type"), recorder.Body.String())
+		}
+		if recorder.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" {
+			t.Fatalf("%s cache policy=%q", name, recorder.Header().Get("Cache-Control"))
+		}
 	}
 }
 
@@ -319,7 +385,7 @@ func TestServerPagesRenderSharedLayoutAndAccurateContent(t *testing.T) {
 		{"/server/security", "GitHub private vulnerability reporting"},
 		{"/server/security/policy", "allow 90 days"},
 		{"/server/security/thanks", "No researchers have been listed"},
-		{"/server/healthz", "Health Check"},
+		{"/server/healthz", "Component Status"},
 		{"/server/docs/swagger", "OpenAPI 3.1 specification"},
 		{"/server/docs/graphql", "GraphQL explorer"},
 		{"/quotes", "matching quotes"},
@@ -333,16 +399,46 @@ func TestServerPagesRenderSharedLayoutAndAccurateContent(t *testing.T) {
 			continue
 		}
 		body := rec.Body.String()
-		if !strings.Contains(body, test.want) || !strings.Contains(body, s.cfg.Server.Branding.Title+" · MIT License") || !strings.Contains(body, "name=\"description\"") {
+		if !strings.Contains(body, test.want) || !strings.Contains(body, "Made with") || !strings.Contains(body, "name=\"description\"") {
 			t.Errorf("%s did not render current content and shared layout", test.path)
 		}
 		if !strings.Contains(body, `<html lang="en" dir="ltr" class="theme-dark" data-theme="dark"`) ||
 			!strings.Contains(body, `class="skip-link" href="#main-content"`) ||
-			!strings.Contains(body, `class="skip-link" href="#main-nav"`) ||
+			!strings.Contains(body, `class="skip-link" href="#navigation"`) ||
 			!strings.Contains(body, `class="nav-links"`) ||
 			!strings.Contains(body, `id="nav-toggle" type="checkbox"`) {
 			t.Errorf("%s did not render accessible document metadata and navigation", test.path)
 		}
+	}
+}
+
+func TestInteractiveAPIDocsAndTextBrowserFallbacks(t *testing.T) {
+	s := newTestServer(t)
+	for _, path := range []string{"/server/docs/swagger", "/server/docs/graphql"} {
+		recorder := httptest.NewRecorder()
+		s.router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+		body := recorder.Body.String()
+		if recorder.Code != http.StatusOK || !strings.Contains(body, "<noscript>") {
+			t.Fatalf("%s did not render its interactive page and no-script card: status=%d", path, recorder.Code)
+		}
+	}
+
+	swaggerRecorder := httptest.NewRecorder()
+	swaggerRequest := httptest.NewRequest(http.MethodGet, "/server/docs/swagger", nil)
+	swaggerRequest.Header.Set("User-Agent", "Lynx/2.9.0")
+	s.router.ServeHTTP(swaggerRecorder, swaggerRequest)
+	swaggerBody := swaggerRecorder.Body.String()
+	if swaggerRecorder.Code != http.StatusOK || !strings.Contains(swaggerBody, "<strong>GET</strong>") || !strings.Contains(swaggerBody, "/api/v1/random") || strings.Contains(swaggerBody, "docs-swagger.js") {
+		t.Fatalf("Swagger text-browser response did not provide a server-rendered operation list without JavaScript")
+	}
+
+	graphqlRecorder := httptest.NewRecorder()
+	graphqlRequest := httptest.NewRequest(http.MethodGet, "/server/docs/graphql", nil)
+	graphqlRequest.Header.Set("User-Agent", "w3m/0.5.3")
+	s.router.ServeHTTP(graphqlRecorder, graphqlRequest)
+	graphqlBody := graphqlRecorder.Body.String()
+	if graphqlRecorder.Code != http.StatusOK || !strings.Contains(graphqlBody, `action="/api/v1/server/graphql"`) || !strings.Contains(graphqlBody, `name="query"`) || strings.Contains(graphqlBody, "docs-graphql.js") {
+		t.Fatalf("GraphQL text-browser response did not provide its canonical GET form without JavaScript")
 	}
 }
 
@@ -560,7 +656,7 @@ func TestConsentBannerAndNoJavaScriptActions(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/server/about", nil)
 	recorder := httptest.NewRecorder()
 	s.router.ServeHTTP(recorder, request)
-	if !strings.Contains(recorder.Body.String(), `class="consent-banner consent-banner-bottom"`) || !strings.Contains(recorder.Body.String(), `action="/server/consent"`) || !strings.Contains(recorder.Body.String(), "I Agree") || !strings.Contains(recorder.Body.String(), "Decline") {
+	if !strings.Contains(recorder.Body.String(), `class="cookie-banner"`) || !strings.Contains(recorder.Body.String(), `action="/server/consent"`) || !strings.Contains(recorder.Body.String(), "I Agree") || !strings.Contains(recorder.Body.String(), "Decline") {
 		t.Fatal("first visit did not render the no-JavaScript consent banner")
 	}
 	s.cfg.Server.Privacy.Data.Sold = true
@@ -719,7 +815,7 @@ func TestDebugRoutesRequireDebugMode(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = mode.SetAppMode("production") })
 	production := newTestServer(t)
-	request := httptest.NewRequest(http.MethodGet, "/api/v1/debug/pprof/", nil)
+	request := httptest.NewRequest(http.MethodGet, "/debug/pprof/", nil)
 	response := httptest.NewRecorder()
 	production.router.ServeHTTP(response, request)
 	if response.Code != http.StatusNotFound {
@@ -730,6 +826,11 @@ func TestDebugRoutesRequireDebugMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	debug := newTestServer(t)
+	apiDebugResponse := httptest.NewRecorder()
+	debug.router.ServeHTTP(apiDebugResponse, httptest.NewRequest(http.MethodGet, "/api/v1/debug/memory", nil))
+	if apiDebugResponse.Code != http.StatusNotFound {
+		t.Fatalf("versioned debug route status=%d, want %d", apiDebugResponse.Code, http.StatusNotFound)
+	}
 	response = httptest.NewRecorder()
 	debug.router.ServeHTTP(response, request)
 	if response.Code != http.StatusUnauthorized {
@@ -739,14 +840,14 @@ func TestDebugRoutesRequireDebugMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ownerRequest := httptest.NewRequest(http.MethodGet, "/api/v1/debug/memory", nil)
+	ownerRequest := httptest.NewRequest(http.MethodGet, "/debug/memory", nil)
 	ownerRequest.Header.Set("Authorization", "Bearer "+ownerToken)
 	ownerResponse := httptest.NewRecorder()
 	debug.router.ServeHTTP(ownerResponse, ownerRequest)
 	if ownerResponse.Code != http.StatusForbidden {
 		t.Fatalf("owner token debug status=%d, want %d", ownerResponse.Code, http.StatusForbidden)
 	}
-	queryRequest := httptest.NewRequest(http.MethodGet, "/api/v1/debug/memory?token="+url.QueryEscape(debug.cfg.Server.Token), nil)
+	queryRequest := httptest.NewRequest(http.MethodGet, "/debug/memory?token="+url.QueryEscape(debug.cfg.Server.Token), nil)
 	queryResponse := httptest.NewRecorder()
 	debug.router.ServeHTTP(queryResponse, queryRequest)
 	if queryResponse.Code != http.StatusUnauthorized {
@@ -761,7 +862,6 @@ func TestDebugRoutesRequireDebugMode(t *testing.T) {
 	for _, path := range []string{
 		"/debug/vars", "/debug/config", "/debug/routes", "/debug/cache", "/debug/error500",
 		"/debug/db", "/debug/scheduler", "/debug/memory", "/debug/goroutines",
-		"/api/debug/memory", "/api/v1/debug/memory",
 	} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.Header.Set("Authorization", "Bearer "+debug.cfg.Server.Token)
@@ -792,7 +892,7 @@ func TestHandleHealthz(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200, got %d", rec.Code)
 	}
-	if !strings.Contains(rec.Body.String(), "Health Check") {
+	if !strings.Contains(rec.Body.String(), "Component Status") || !strings.Contains(rec.Body.String(), "<title>anime - Health Status</title>") {
 		t.Errorf("expected health page, got %q", rec.Body.String())
 	}
 }
@@ -803,6 +903,7 @@ func TestOptionalRootHealthzAliasUsesCanonicalHandler(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.DefaultConfig()
+	cfg.DataDir = t.TempDir()
 	cfg.Server.Token = "adm_0123456789abcdefghijklmnopqrstuv"
 	cfg.Server.Security.EncryptionKey = base64.StdEncoding.EncodeToString(make([]byte, 32))
 	cfg.Server.Healthz.Root.Enabled = true
@@ -818,7 +919,7 @@ func TestOptionalRootHealthzAliasUsesCanonicalHandler(t *testing.T) {
 	for _, path := range []string{"/server/healthz", "/healthz"} {
 		recorder := httptest.NewRecorder()
 		s.router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
-		if recorder.Code != http.StatusOK || !strings.Contains(recorder.Header().Get("Content-Type"), "text/html") || !strings.Contains(recorder.Body.String(), "Health Check") {
+		if recorder.Code != http.StatusOK || !strings.Contains(recorder.Header().Get("Content-Type"), "text/html") || !strings.Contains(recorder.Body.String(), "Component Status") {
 			t.Errorf("%s returned status=%d type=%q body=%q", path, recorder.Code, recorder.Header().Get("Content-Type"), recorder.Body.String())
 		}
 		if path == "/healthz" && recorder.Header().Get("Location") != "" {
@@ -1285,7 +1386,7 @@ func TestLocaleRoutesAndLanguagePreference(t *testing.T) {
 	request = httptest.NewRequest(http.MethodGet, "/?lang=fr", nil)
 	response = httptest.NewRecorder()
 	s.router.ServeHTTP(response, request)
-	for _, expected := range []string{"Aller au contenu principal", "Accueil", "Toutes les citations", "Informations juridiques et sur le projet", "Politique de confidentialité", "Accepter"} {
+	for _, expected := range []string{"Aller au contenu principal", "Accueil", "Toutes les citations", "Informations juridiques et sur le projet", "Confidentialité", "Accepter"} {
 		if !strings.Contains(response.Body.String(), expected) {
 			t.Errorf("French shared shell is missing %q", expected)
 		}

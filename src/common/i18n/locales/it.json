@@ -7,6 +7,51 @@
     "version": "1.0.0",
     "translators": []
   },
+  "health": {
+    "section": {
+      "version": "Versione",
+      "runtime": "Esecuzione",
+      "features": "Funzionalità",
+      "checks": "Stato dei componenti",
+      "stats": "Statistiche del server"
+    },
+    "feature": {
+      "tor": "🧅 Tor",
+      "i2p": "🔗 I2P",
+      "geoip": "🌍 GeoIP"
+    },
+    "check": {
+      "database": "🗄️ Database",
+      "cache": "💾 Cache",
+      "disk": "💿 Disco",
+      "scheduler": "⏰ Pianificatore",
+      "geoip": "🌍 GeoIP",
+      "geoip_asn": "🌍 ASN GeoIP",
+      "geoip_country": "🌍 Paese GeoIP",
+      "geoip_city_ipv4": "🌍 Città GeoIP IPv4",
+      "geoip_city_ipv6": "🌍 Città GeoIP IPv6",
+      "cve_nvd": "🛡️ Dati CVE NVD",
+      "trivy_db": "🛡️ Database Trivy",
+      "data_quotes": "📄 Dati: citazioni",
+      "tor": "🧅 Tor",
+      "i2p": "🔗 I2P",
+      "unknown": "Controllo: {key}"
+    },
+    "check_kind": {
+      "blocklist": "🛡️ Lista di blocco: {id}"
+    },
+    "degraded_reasons_title": "Motivi dello stato degradato",
+    "degraded_reasons": {
+      "server_token_invalid": "Il token operatore non è valido",
+      "secrets_unreadable": "Impossibile leggere il file dei segreti",
+      "config_conflict": "Alias di configurazione in conflitto",
+      "config_migration_failed": "Impossibile migrare un vecchio valore di configurazione"
+    },
+    "maintenance": {
+      "database_connection": "Connessione al database non riuscita",
+      "disk_full": "Lo spazio su disco è critico"
+    }
+  },
   "preferences": {
     "page_title": "Preferenze",
     "page_description": "Scegli l’aspetto, la lingua e le impostazioni sulla privacy usate da questo browser.",
@@ -66,7 +111,11 @@
     "offline_heading": "Sei offline",
     "offline_message": "Impossibile caricare questa pagina e non è disponibile alcuna copia nella cache. Controlla la connessione e riprova.",
     "close_notification": "Chiudi notifica",
-    "close_dialog": "Chiudi finestra di dialogo"
+    "close_dialog": "Chiudi finestra di dialogo",
+    "notifications": "Notifiche",
+    "copy_onion_address": "Copia indirizzo onion",
+    "copy_i2p_address": "Copia indirizzo I2P",
+    "dismiss_announcement": "Chiudi annuncio"
   },
   "frontend": {
     "api_error": "Impossibile completare la richiesta. Riprova.",
@@ -110,6 +159,7 @@
     "security": "Sicurezza",
     "source_code": "Codice sorgente",
     "copyright": "{app_name} · Licenza MIT · Versione {version}",
+    "made_with": "Realizzato con",
     "last_update": "Ultimo aggiornamento: {build_date}"
   },
   "consent": {
@@ -454,12 +504,27 @@
       "timestamp": "Timestamp",
       "features": "Funzionalità",
       "enabled": "attivato",
+      "geoip_active": "sempre attivo",
       "disabled": "disattivato",
       "checks": "Controlli",
       "database": "Database",
-      "cache": "Cache",
-      "disk": "Disco",
-      "scheduler": "Pianificatore",
+      "cache": "💾 Cache",
+      "disk": "💿 Disco",
+      "scheduler": "⏰ Pianificatore",
+      "check": {
+        "geoip_asn": "🌍 ASN GeoIP",
+        "geoip_country": "🌍 Paese GeoIP",
+        "geoip_city_ipv4": "🌍 Città GeoIP IPv4",
+        "geoip_city_ipv6": "🌍 Città GeoIP IPv6",
+        "cve_nvd": "🛡️ Dati CVE NVD",
+        "trivy_db": "🛡️ Database Trivy",
+        "data_quotes": "📄 Dati: citazioni",
+        "tor": "🧅 Tor",
+        "i2p": "🔗 I2P"
+      },
+      "check_kind": {
+        "blocklist": "🛡️ Lista di blocco: {id}"
+      },
       "statistics": "Statistiche",
       "total_requests": "Richieste totali",
       "requests_24h": "Richieste nelle ultime 24 ore",
@@ -477,15 +542,53 @@
         "unavailable": "Non disponibile",
         "building": "Edificio",
         "running": "Correre",
-        "no_provider": "Nessun fornitore"
-      }
+        "no_provider": "Nessun fornitore",
+        "maintenance": "Manutenzione",
+        "restart_required": "Riavvio richiesto",
+        "shutting_down": "Arresto in corso",
+        "yes": "Sì",
+        "no": "No"
+      },
+      "check_component": "Componente",
+      "refresh": "Aggiorna",
+      "last_checked": "Ultimo controllo",
+      "pause": "Pausa",
+      "resume": "Riprendi",
+      "auto_refresh_prefix": "Aggiornamento automatico tra",
+      "seconds_suffix": " s",
+      "guidance": "Indicazioni sul servizio",
+      "restart_required": "È necessario riavviare il servizio per applicare le modifiche alla configurazione.",
+      "restart_reason": "Impostazione che richiede il riavvio: {reason}",
+      "copy": "Copia",
+      "maintenance": "Il servizio è attualmente in modalità manutenzione.",
+      "duration": {
+        "day": "giorno",
+        "days": "giorni",
+        "hour": "ora",
+        "hours": "ore",
+        "minute": "minuto",
+        "minutes": "minuti",
+        "second": "secondo",
+        "seconds": "secondi"
+      },
+      "db_locality": "Posizione del database",
+      "reason": "Motivo",
+      "since": "Da",
+      "self_healing": "Auto-ripristino",
+      "attempts": "Tentativi",
+      "exhausted": "Limite raggiunto",
+      "last_attempt": "Ultimo tentativo",
+      "next_attempt": "Prossimo tentativo"
     },
     "swagger": {
       "title": "Documentazione API REST",
       "description": "Percorsi REST dell’API Anime Quotes in sola lettura.",
+      "javascript_required": "La documentazione interattiva richiede JavaScript",
+      "javascript_description": "Attiva JavaScript per usare questo esploratore o apri l’endpoint API.",
       "openapi_spec": "Specifica OpenAPI 3.1 leggibile dalle macchine",
       "random_quote": "Ottieni una citazione casuale",
       "search_quotes": "Cerca citazioni",
+      "filter_label": "Cerca operazioni API",
       "search_details": "Filtri facoltativi q, anime e character, senza distinzione tra maiuscole e minuscole; massimo 256 caratteri.",
       "health_statistics": "Stato e statistiche",
       "graphql_link": "Apri l’esploratore GraphQL",
@@ -494,8 +597,12 @@
     "graphql": {
       "title": "Esploratore GraphQL",
       "description": "Esegui query GraphQL in sola lettura sull’API Anime Quotes.",
+      "javascript_required": "GraphQL interattivo richiede JavaScript",
+      "javascript_description": "Attiva JavaScript per usare questo esploratore o invia una query con un browser testuale.",
       "query": "Query",
       "query_label": "Query GraphQL",
+      "variables_label": "Variabili GraphQL",
+      "response_label": "Risposta GraphQL",
       "run_query": "Esegui query",
       "result": "Risultato",
       "post_json": "Invia una richiesta POST con JSON all’endpoint GraphQL."
@@ -1009,5 +1116,18 @@
         "description": "Prova l’API con i comandi curl."
       }
     }
+  },
+  "format": {
+    "date": "02/01/2006",
+    "time": "15:04",
+    "datetime": "02/01/2006 15:04:05 MST",
+    "am": "AM",
+    "pm": "PM",
+    "digits": "0123456789"
+  },
+  "update": {
+    "available": "È disponibile una nuova versione.",
+    "now": "Aggiorna ora",
+    "later": "Più tardi"
   }
 }

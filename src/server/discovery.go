@@ -211,10 +211,6 @@ func sitemapAllowed(path string, allow, deny []string) bool {
 }
 
 func (s *Server) handleLLMSTxt(w http.ResponseWriter, r *http.Request) {
-	if !s.cfg.WebLLMS.Enabled {
-		writeProblem(w, http.StatusNotFound, "not found")
-		return
-	}
 	var output strings.Builder
 	output.WriteString("# Anime Quotes API\n\n")
 	output.WriteString("> A public, read-only browser and API for an embedded collection of anime quotes.\n\n")

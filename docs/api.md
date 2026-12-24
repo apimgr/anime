@@ -1,64 +1,152 @@
 # API reference
 
-Public quote reads and public information routes are anonymous. A primary owner Bearer token is required for token management; every MCP request requires a Bearer owner token. API routes ignore browser cookies. Token values are returned only by issue, restore, reveal, and rotation actions, never by list responses.
+Anime Quotes provides public quote and information reads, browser preference
+operations, anonymous owner-token management, and an authenticated MCP
+endpoint. The canonical REST base is `/api/v1`. API routes do not use browser
+cookies for authentication; protected routes use `Authorization: Bearer
+{token}`.
 
-Successful REST responses use the documented `ok`/`data` envelope, except health responses and JSON-RPC, which use their own formats. Invalid input uses RFC 7807 problem JSON. GraphQL returns its standard `data` and `errors` fields.
+## Public API and page pairs
 
-## Routes
+These routes are available without a token. The paired server-rendered page is
+listed when the API operation supplies data used by a browser page.
 
-| Method | Route | Authentication | Description |
+| Method | API route | Browser page | Description |
 |---|---|---|---|
-| GET | `/api/v1` | None | Versioned API route index |
-| GET | `/api/v1/homepage` | None | Localized homepage data used by `/`; returns `title`, `description`, `badge`, `lead_component`, `actions`, `stats`, and `sections` |
-| GET | `/api/v1/server/swagger` and `/api/swagger` | None | OpenAPI 3.1 JSON document |
-| GET, POST | `/api/v1/server/graphql` and `/api/graphql` | None | Read-only GraphQL query interface |
-| POST | `/api/v1/server/mcp`, `/api/mcp`, and `/mcp` | Owner Bearer | MCP Streamable HTTP JSON-RPC endpoint |
-| GET | `/api/v1/random` | None | One random quote |
-| GET | `/api/v1/quotes` | None | List and search quotes using optional `q`, `anime`, and `character` filters |
-| GET | `/api/v1/stats` | None | Runtime and collection statistics |
-| GET | `/api/v1/server/{about,help,privacy,terms,dpo}` | None | Informational content and privacy contact |
-| GET, POST | `/api/v1/server/contact` | None | Contact/report form metadata and submission |
-| POST | `/api/v1/server/reports/{name}` | None | Browser CSP, NEL, and other reporting endpoint; accepts `application/csp-report` or `application/reports+json`, is rate-limited per IP, and returns 204 without echoing report data |
-| GET | `/api/v1/server/security` | None | Security contacts, policy, expiry, and key metadata |
-| GET | `/api/v1/server/security/{policy,thanks}` | None | Disclosure policy and researcher acknowledgments |
-| GET | `/api/v1/server/healthz` | None | Health status; HTTP 503 when unhealthy |
-| GET | `/api/v1/server/auth/check` | Operator or owner Bearer | Side-effect-free machine check returning `kind: operator` or `kind: owner`; invalid tokens receive 401 |
-| GET, POST | `/api/v1/server/preferences` | None | Read or update browser-local preferences |
-| GET | `/api/v1/server/preferences/sync` | None | Export preferences as a share URL and code |
-| GET | `/api/v1/server/preferences/sync/import` | None | Apply supported preferences from a share URL, query, or code |
-| GET | `/api/v1/server/preferences/tokens` | None or owner Bearer | Token page data and masked token list |
-| POST | `/api/v1/server/preferences/tokens/primary` | None | Issue a primary owner token |
-| POST | `/api/v1/server/preferences/tokens/primary/{reveal,rotate}` | Primary owner Bearer | Reveal or rotate the primary token |
-| DELETE | `/api/v1/server/preferences/tokens/primary` | Primary owner Bearer and confirmation of the token's final four characters | Revoke the owner and all of its tokens |
-| POST | `/api/v1/server/preferences/tokens` | Primary owner Bearer | Create a linked token |
-| POST | `/api/v1/server/preferences/tokens/{id}/{reveal,rotate}` | Primary owner Bearer | Reveal or rotate a linked token |
-| PATCH | `/api/v1/server/preferences/tokens/{id}` | Primary owner Bearer | Rename a linked token or change its expiry |
-| DELETE | `/api/v1/server/preferences/tokens/{id}` | Primary owner Bearer | Revoke a linked token |
-| POST | `/api/v1/server/mcp` | Owner Bearer | MCP Streamable HTTP JSON-RPC endpoint |
-| GET | `/api/v1/server/help/mcp` | None | MCP connection instructions and live tool list |
-| GET | `/api/v1/server/swagger` | None | OpenAPI 3.1 JSON |
-| GET, POST | `/api/v1/server/graphql` | None | Read-only GraphQL |
-| GET | `/api/v1/{random,quotes,stats}.txt` | None | Plain-text responses |
-| GET | `/api/v1/server/healthz.txt` | None | Health status as plain text |
-| GET | `/server/metrics[/prometheus|/grafana|/loki]` and `/api/v1/server/metrics[/prometheus|/grafana|/loki]` | Matching metrics service Bearer token | Authenticated Prometheus metrics, Grafana dashboard, or sanitized Loki access stream; available when metrics are enabled |
-| GET | `/api/metrics[/prometheus|/grafana|/loki]` | Matching metrics service Bearer token | Compatibility aliases for the metrics endpoints |
-| GET | `/metrics[/prometheus|/grafana|/loki]` | Matching metrics service Bearer token | Root aliases when `server.metrics.root.enabled` is true |
-| GET | `/api/autodiscover` | None | CLI release discovery metadata |
-| GET | `/api/v1/cli/binaries/{file}` | None | Supported CLI release artifact |
-| GET | `/api/v1/debug/{endpoint}` and `/api/debug/{endpoint}` | Operator Bearer | Debug endpoints, only when debug routes are enabled |
+| GET | `/api/v1` | — | API index with the current version and canonical route list. |
+| GET | `/api/v1/homepage` | `/` | Localized homepage contract: title, description, actions, statistics, sections, and quick-start commands. |
+| GET | `/api/v1/random` | `/` | One random quote. |
+| GET | `/api/v1/quotes` | `/quotes` | Quote collection, optionally filtered by `q`, `anime`, and `character`. Each filter is case-insensitive and limited to 256 characters. `q` searches quote text, anime, and character; the other filters match their named fields. |
+| GET | `/api/v1/stats` | `/server/healthz` | Quote count, runtime, and aggregate request statistics. The health page presents the server health snapshot and its statistics. |
+| GET | `/api/v1/server/about` | `/server/about` | About page content. |
+| GET | `/api/v1/server/help` | `/server/help` | Help and API usage content. |
+| GET | `/api/v1/server/help/mcp` | `/server/help/mcp` | MCP setup instructions and available tool information. |
+| GET | `/api/v1/server/privacy` | `/server/privacy` | Privacy policy data and contact details. |
+| GET | `/api/v1/server/terms` | `/server/terms` | Terms content. |
+| GET | `/api/v1/server/dpo` | `/server/dpo` | Data protection contact details. |
+| GET | `/api/v1/server/security` | `/server/security` | Security contacts, report links, and public key metadata. |
+| GET | `/api/v1/server/security/policy` | `/server/security/policy` | Vulnerability disclosure policy. |
+| GET | `/api/v1/server/security/thanks` | `/server/security/thanks` | Public researcher acknowledgments. |
+| GET, POST | `/api/v1/server/contact` | `/server/contact` | GET returns the localized form descriptor and any required challenge. POST submits a report or contact message. |
+| GET | `/api/v1/server/healthz` | `/server/healthz` | Health status and public-safe health details. Returns HTTP 503 for unhealthy, maintenance, or shutting-down status. |
+| GET | `/api/v1/server/swagger` | `/server/docs/swagger` | OpenAPI 3.1 JSON document. |
+| GET, POST | `/api/v1/server/graphql` | `/server/docs/graphql` | Read-only GraphQL query endpoint; GET accepts a `query` parameter and POST accepts a JSON `query` string. |
+| GET, POST | `/api/v1/server/preferences` | `/server/preferences` | Read or update visitor-local preferences. Updates affect the caller's preference cookies only. |
+| GET | `/api/v1/server/preferences/sync` | `/server/preferences/sync` | Export supported preferences as a share URL and encoded code. |
+| GET | `/api/v1/server/preferences/sync/import` | `/server/preferences/sync` | Import supported values from query parameters or a `code` value and apply preference cookies. This GET intentionally updates the caller's preferences. |
 
-The primary token is issued through `POST /api/v1/server/preferences/tokens/primary`. The web-only token actions are `POST /server/preferences/token/{create,restore,forget}` and `/server/preferences/tokens/{id}/{reveal,rotate,revoke}`. These browser actions use the secure owner cookie and CSRF protection; API token actions use Bearer headers. The consent action is `POST /server/consent`. The web page is `/server/preferences/tokens`.
+The quote list and `/quotes` page accept the same filters. Neither the quote
+collection nor quote content can be changed through the API.
 
-## Quote filters and formats
+## Response formats and errors
 
-The quote list accepts optional case-insensitive `q`, `anime`, and `character` query parameters, each up to 256 characters. `q` searches quote text, anime, and character; the other parameters narrow their corresponding fields. `/quotes` uses the same filters.
+Normal successful JSON responses use `{ "ok": true, "data": ... }`. API
+errors use `{ "ok": false, "error": "ERROR_CODE", "message": "..." }`;
+optional structured context is under `details`. The HTTP status is authoritative
+and is not repeated in the body. Health and GraphQL retain their documented
+response formats.
 
-Plain-text routes are available for random quote, quote list, health, and statistics. JSON APIs can also be accessed using `/api/healthz`, `/api/swagger`, `/api/graphql`, and `/api/mcp`. MCP aliases are `/api/mcp` and `/mcp`. Metrics endpoint aliases are listed above; each requires its matching configured bearer token unless `server.metrics.auth.allow_unauthenticated` is enabled.
+API response format follows this priority: a `.txt` route is always plain text;
+an explicit `Accept: application/json` selects JSON; `Accept: text/plain`
+selects plain text; recognized HTTP tools and text browsers get plain text when
+there is no explicit format; all other requests default to JSON. JSON takes
+priority over plain text when both are accepted. Matching uses complete media
+types, so `application/jsonp` does not count as JSON.
 
-GraphQL supports `randomQuote { anime character quote }` and `quotes(q: ..., anime: ..., character: ...) { anime character quote }`. POST uses `application/json` with a `query` string; GET supplies `query` in the URL. The no-JavaScript GraphiQL fallback submits to `/api/v1/server/graphql`.
+Plain-text errors use `ERROR: {code}: {message}`. Plain-text successes begin
+with `OK: {message}`, followed by the response data.
+
+## Owner-token operations
+
+Token management requires no human account. The owner-token page is
+`/server/preferences/tokens`; its browser actions use the secure owner cookie
+and CSRF protection. API operations use Bearer credentials. The public token
+page is an exception to the usual page/API JSON pairing: token operations are
+Bearer-only, so the page itself has no JSON data endpoint.
+
+| Method | API route | Authentication | Description |
+|---|---|---|---|
+| GET, POST | `/api/v1/server/preferences/tokens` | Primary owner Bearer | Read the masked token list or create a linked token. |
+| POST, DELETE | `/api/v1/server/preferences/tokens/primary` | POST: none; DELETE: primary owner Bearer | Issue a primary owner token, or revoke the owner and all linked tokens. Revocation requires confirmation of the token's final four characters. |
+| POST | `/api/v1/server/preferences/tokens/primary/reveal` | Primary owner Bearer | Reveal the primary token. |
+| POST | `/api/v1/server/preferences/tokens/primary/rotate` | Primary owner Bearer | Rotate the primary token. |
+| PATCH, DELETE | `/api/v1/server/preferences/tokens/{id}` | Primary owner Bearer | Rename a linked token or change its expiry, or revoke it. |
+| POST | `/api/v1/server/preferences/tokens/{id}/reveal` | Primary owner Bearer | Reveal a linked token. |
+| POST | `/api/v1/server/preferences/tokens/{id}/rotate` | Primary owner Bearer | Rotate a linked token. |
+
+Token values are returned only by issue, restore, reveal, and rotation actions;
+list responses never include a token value.
+
+## Machine and operational endpoints
+
+These routes are API-only, conditional, or intended for integrations rather
+than paired browser pages.
+
+| Method | Route | Authentication / availability | Description |
+|---|---|---|---|
+| GET | `/api/autodiscover` | Public; unversioned by design | CLI release and API discovery metadata, requested before the client knows the API version. |
+| GET | `/api/v1/cli/binaries/{file}` | Public unless binary-download auth is configured | Download a supported CLI binary whose digest matches the server manifest. |
+| GET | `/api/v1/server/auth/check` | Operator or owner Bearer | Side-effect-free credential check; returns the recognized token kind. |
+| POST | `/api/v1/server/mcp` | Owner Bearer required | MCP Streamable HTTP JSON-RPC endpoint. `/api/mcp` and `/mcp` are direct aliases. |
+| POST | `/api/v1/server/reports/{name}` | Public; rate-limited per IP | Browser CSP, NEL, and other reporting intake. Accepts `application/csp-report` or `application/reports+json`; does not echo report data. |
+| GET | `/api/v1/server/metrics[/prometheus|/grafana|/loki]` | Metrics enabled; matching metrics service Bearer token unless unauthenticated access is explicitly configured | Prometheus metrics, Grafana dashboard, or sanitized Loki access stream. These are internal operational routes and are not in the public OpenAPI document. |
+
+## Plain-text formats and aliases
+
+The API has explicit plain-text endpoints for the quote, statistics, and
+health responses:
+
+| Method | Route | Description |
+|---|---|---|
+| GET | `/api/v1/random.txt` | Random quote as plain text. |
+| GET | `/api/v1/quotes.txt` | Quote list as plain text. |
+| GET | `/api/v1/stats.txt` | Statistics as plain text. |
+| GET | `/api/v1/server/healthz.txt` | Health response as plain text. |
+
+The allowed direct aliases mount the same handler as their canonical route;
+they do not redirect:
+
+| Alias | Canonical route |
+|---|---|
+| `/api/healthz` | `/api/v1/server/healthz` |
+| `/api/swagger` | `/api/v1/server/swagger` |
+| `/api/graphql` | `/api/v1/server/graphql` |
+| `/api/mcp`, `/mcp` | `/api/v1/server/mcp` |
+| `/api/metrics[/prometheus|/grafana|/loki]` | `/api/v1/server/metrics[/prometheus|/grafana|/loki]` |
+
+Canonical routes are versioned. `/api/autodiscover` is the only unversioned
+discovery route; `/api/metrics` aliases are internal operational routes.
+
+### GraphQL examples
+
+```sh
+curl -q -LSsf 'https://example.com/api/v1/server/graphql?query=%7BrandomQuote%7Banime%20character%20quote%7D%7D'
+```
+
+POST accepts `application/json`:
+
+```json
+{
+  "query": "{ randomQuote { anime character quote } }"
+}
+```
+
+The GraphiQL browser page uses the canonical `/api/v1/server/graphql` route.
+Its text-browser fallback submits a native GET form with a `query` textarea.
 
 ## Browser pages
 
-The browser surface includes the quote pages, `/server/about`, `/server/help`, `/server/help/mcp`, `/server/healthz`, `/server/preferences` and its registered sub-pages, `/server/contact`, `/server/privacy`, `/server/terms`, `/server/dpo`, `/server/security` and its policy/thanks pages, `/server/security/report/{tracking_id}` (private report status, requiring its single-use status token), and the Swagger and GraphQL explorers. The `/server` route redirects to `/server/about`. State-changing token and consent routes and preference import routes are actions, not pages.
+The public server-rendered pages are `/`, `/quotes`, `/server/about`,
+`/server/help`, `/server/help/mcp`, `/server/healthz`, `/server/preferences`,
+`/server/preferences/tokens`, `/server/preferences/sync`, `/server/contact`,
+`/server/privacy`, `/server/terms`, `/server/dpo`, `/server/security`,
+`/server/security/policy`, `/server/security/thanks`,
+`/server/security/report/{tracking_id}`, `/server/docs/swagger`, and
+`/server/docs/graphql`. `/server` redirects to `/server/about`. `/healthz` is
+an optional direct alias for the health page when
+`server.healthz.root.enabled` is true.
 
-The CLI release discovery endpoint reads the operator-provisioned artifacts under `{data_dir}/cli`, including `version.txt` and `sha256.txt`. The binary endpoint serves a supported artifact only when its SHA-256 matches the manifest; the CLI verifies the same checksum after download. Server self-updates use GitHub Releases separately. Ordinary quote and health requests do not contact GitHub.
+The one-shot security report status page requires its single-use status token
+and has no API mirror. Cookie-authenticated browser actions are forms, not
+Bearer API routes; they include preference, token, contact, and consent
+operations.

@@ -4,7 +4,7 @@
 
 ## CRITICAL - NEVER DO
 - Never commit runtime configuration or secrets.
-- Never place YAML comments on the same line as a setting.
+- Never place YAML comments on the same line as a setting; comments go above it.
 - Never expose a configuration mutation API or web admin when the spec requires file-based configuration.
 
 ## CRITICAL - ALWAYS DO
@@ -12,6 +12,7 @@
 - Generate first-run config and secrets with restrictive permissions.
 - Validate paths and values; invalid values fall back or fail as specified.
 - Watch supported config files and retain last-known-good configuration on parse failures.
+- Keep operator settings file-based and secrets in the separately permissioned secrets file.
 
 ## KEY DECISIONS (pre-answered)
 | Question | Answer | Spec Reference |

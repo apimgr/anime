@@ -7,6 +7,51 @@
     "version": "1.0.0",
     "translators": []
   },
+  "health": {
+    "section": {
+      "version": "الإصدار",
+      "runtime": "وقت التشغيل",
+      "features": "الميزات",
+      "checks": "حالة المكونات",
+      "stats": "إحصاءات الخادم"
+    },
+    "feature": {
+      "tor": "🧅 تور",
+      "i2p": "🔗 آي2بي",
+      "geoip": "🌍 تحديد الموقع الجغرافي"
+    },
+    "check": {
+      "database": "🗄️ قاعدة البيانات",
+      "cache": "💾 ذاكرة التخزين المؤقت",
+      "disk": "💿 القرص",
+      "scheduler": "⏰ المجدول",
+      "geoip": "🌍 تحديد الموقع الجغرافي",
+      "geoip_asn": "🌍 ASN جغرافي",
+      "geoip_country": "🌍 البلد الجغرافي",
+      "geoip_city_ipv4": "🌍 المدينة الجغرافية IPv4",
+      "geoip_city_ipv6": "🌍 المدينة الجغرافية IPv6",
+      "cve_nvd": "🛡️ بيانات ثغرات NVD",
+      "trivy_db": "🛡️ قاعدة بيانات Trivy",
+      "data_quotes": "📄 بيانات: اقتباسات",
+      "tor": "🧅 تور",
+      "i2p": "🔗 آي2بي",
+      "unknown": "الفحص: {key}"
+    },
+    "check_kind": {
+      "blocklist": "🛡️ قائمة الحظر: {id}"
+    },
+    "degraded_reasons_title": "أسباب تدهور الخدمة",
+    "degraded_reasons": {
+      "server_token_invalid": "رمز المشغّل غير صالح",
+      "secrets_unreadable": "تعذرت قراءة ملف الأسرار",
+      "config_conflict": "تعارض أسماء إعدادات بديلة",
+      "config_migration_failed": "تعذرت ترقية قيمة إعداد قديمة"
+    },
+    "maintenance": {
+      "database_connection": "فشل اتصال قاعدة البيانات",
+      "disk_full": "مساحة القرص منخفضة للغاية"
+    }
+  },
   "preferences": {
     "page_title": "التفضيلات",
     "page_description": "اختر إعدادات المظهر واللغة والخصوصية لهذا المتصفح.",
@@ -66,7 +111,11 @@
     "offline_heading": "أنت غير متصل بالإنترنت",
     "offline_message": "تعذر تحميل هذه الصفحة ولا توجد نسخة مخزنة مؤقتًا. تحقق من اتصالك وحاول مرة أخرى.",
     "close_notification": "إغلاق الإشعار",
-    "close_dialog": "إغلاق مربع الحوار"
+    "close_dialog": "إغلاق مربع الحوار",
+    "notifications": "الإشعارات",
+    "copy_onion_address": "نسخ عنوان Onion",
+    "copy_i2p_address": "نسخ عنوان I2P",
+    "dismiss_announcement": "إغلاق الإعلان"
   },
   "frontend": {
     "api_error": "تعذر إكمال الطلب. يُرجى المحاولة مرة أخرى.",
@@ -110,6 +159,7 @@
     "security": "الأمان",
     "source_code": "الشيفرة المصدرية",
     "copyright": "{app_name} · ترخيص MIT · الإصدار {version}",
+    "made_with": "صُنع بـ",
     "last_update": "آخر تحديث: {build_date}"
   },
   "consent": {
@@ -454,12 +504,27 @@
       "timestamp": "الطابع الزمني",
       "features": "الميزات",
       "enabled": "مفعّل",
+      "geoip_active": "نشط دائمًا",
       "disabled": "معطّل",
       "checks": "الفحوصات",
       "database": "قاعدة البيانات",
-      "cache": "ذاكرة التخزين المؤقت",
-      "disk": "القرص",
-      "scheduler": "المجدول",
+      "cache": "💾 ذاكرة التخزين المؤقت",
+      "disk": "💿 القرص",
+      "scheduler": "⏰ المجدول",
+      "check": {
+        "geoip_asn": "🌍 ASN جغرافي",
+        "geoip_country": "🌍 البلد الجغرافي",
+        "geoip_city_ipv4": "🌍 المدينة الجغرافية IPv4",
+        "geoip_city_ipv6": "🌍 المدينة الجغرافية IPv6",
+        "cve_nvd": "🛡️ بيانات ثغرات NVD",
+        "trivy_db": "🛡️ قاعدة بيانات Trivy",
+        "data_quotes": "📄 بيانات: اقتباسات",
+        "tor": "🧅 تور",
+        "i2p": "🔗 آي2بي"
+      },
+      "check_kind": {
+        "blocklist": "🛡️ قائمة الحظر: {id}"
+      },
       "statistics": "الإحصاءات",
       "total_requests": "إجمالي الطلبات",
       "requests_24h": "الطلبات خلال آخر 24 ساعة",
@@ -477,15 +542,53 @@
         "unavailable": "غير متاح",
         "building": "بناء",
         "running": "الجري",
-        "no_provider": "لا يوجد مزود"
-      }
+        "no_provider": "لا يوجد مزود",
+        "maintenance": "قيد الصيانة",
+        "restart_required": "يلزم إعادة التشغيل",
+        "shutting_down": "جارٍ الإيقاف",
+        "yes": "نعم",
+        "no": "لا"
+      },
+      "check_component": "المكوّن",
+      "refresh": "تحديث",
+      "last_checked": "آخر فحص",
+      "pause": "إيقاف مؤقت",
+      "resume": "استئناف",
+      "auto_refresh_prefix": "التحديث التلقائي خلال",
+      "seconds_suffix": " ث",
+      "guidance": "إرشادات الخدمة",
+      "restart_required": "يلزم إعادة تشغيل الخدمة لتطبيق تغييرات الإعدادات.",
+      "restart_reason": "إعداد يتطلب إعادة التشغيل: {reason}",
+      "copy": "نسخ",
+      "maintenance": "الخدمة في وضع الصيانة حاليًا.",
+      "duration": {
+        "day": "يوم",
+        "days": "أيام",
+        "hour": "ساعة",
+        "hours": "ساعات",
+        "minute": "دقيقة",
+        "minutes": "دقائق",
+        "second": "ثانية",
+        "seconds": "ثوانٍ"
+      },
+      "db_locality": "موقع قاعدة البيانات",
+      "reason": "السبب",
+      "since": "منذ",
+      "self_healing": "الإصلاح الذاتي",
+      "attempts": "المحاولات",
+      "exhausted": "تم بلوغ الحد",
+      "last_attempt": "آخر محاولة",
+      "next_attempt": "المحاولة التالية"
     },
     "swagger": {
       "title": "توثيق REST API",
       "description": "مسارات REST الخاصة بـ Anime Quotes API للقراءة فقط.",
+      "javascript_required": "يتطلب التوثيق التفاعلي JavaScript",
+      "javascript_description": "فعّل JavaScript لاستخدام هذا المستكشف، أو افتح نقطة نهاية API.",
       "openapi_spec": "مواصفات OpenAPI 3.1 قابلة للقراءة آليًا",
       "random_quote": "الحصول على اقتباس عشوائي",
       "search_quotes": "البحث عن اقتباسات",
+      "filter_label": "البحث في عمليات API",
       "search_details": "مرشحات اختيارية غير حساسة لحالة الأحرف: q وanime وcharacter؛ الحد الأقصى 256 حرفًا.",
       "health_statistics": "الصحة والإحصاءات",
       "graphql_link": "فتح مستكشف GraphQL",
@@ -494,8 +597,12 @@
     "graphql": {
       "title": "مستكشف GraphQL",
       "description": "نفّذ استعلامات GraphQL للقراءة فقط على Anime Quotes API.",
+      "javascript_required": "يتطلب مستكشف GraphQL التفاعلي JavaScript",
+      "javascript_description": "فعّل JavaScript لاستخدام هذا المستكشف، أو أرسل استعلامًا باستخدام متصفح نصي.",
       "query": "استعلام",
       "query_label": "استعلام GraphQL",
+      "variables_label": "متغيرات GraphQL",
+      "response_label": "استجابة GraphQL",
       "run_query": "تشغيل الاستعلام",
       "result": "النتيجة",
       "post_json": "أرسل طلب POST بصيغة JSON إلى نقطة نهاية GraphQL."
@@ -1012,5 +1119,18 @@
         "description": "جرّب الواجهة باستخدام أوامر curl."
       }
     }
+  },
+  "format": {
+    "date": "02/01/2006",
+    "time": "3:04 PM",
+    "datetime": "02/01/2006 3:04:05 PM MST",
+    "am": "ص",
+    "pm": "م",
+    "digits": "٠١٢٣٤٥٦٧٨٩"
+  },
+  "update": {
+    "available": "يتوفر إصدار جديد.",
+    "now": "حدّث الآن",
+    "later": "لاحقًا"
   }
 }

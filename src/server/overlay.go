@@ -185,6 +185,14 @@ func (s *Server) overlayHealth() (bool, bool, string, string, i2pmanager.Status)
 
 // CheckTorHealth restarts the managed Tor process when its monitor reports it unhealthy.
 func (s *Server) CheckTorHealth() error {
+	return s.CheckTorHealthContext(context.Background())
+}
+
+// CheckTorHealthContext restarts the managed Tor process within ctx.
+func (s *Server) CheckTorHealthContext(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	s.overlayMu.Lock()
 	manager := s.torManager
 	s.overlayMu.Unlock()
@@ -194,11 +202,19 @@ func (s *Server) CheckTorHealth() error {
 	if status := manager.Status(); status.Running && status.State == "healthy" {
 		return nil
 	}
-	return manager.Restart()
+	return manager.RestartContext(ctx)
 }
 
 // CheckI2PHealth restores the managed I2P SAM session when its monitor reports it unhealthy.
 func (s *Server) CheckI2PHealth() error {
+	return s.CheckI2PHealthContext(context.Background())
+}
+
+// CheckI2PHealthContext restores the managed I2P session within ctx.
+func (s *Server) CheckI2PHealthContext(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	s.overlayMu.Lock()
 	manager := s.i2pManager
 	s.overlayMu.Unlock()
@@ -208,5 +224,5 @@ func (s *Server) CheckI2PHealth() error {
 	if status := manager.Status(); status.Running && status.HealthStatus == "healthy" {
 		return nil
 	}
-	return manager.Restart()
+	return manager.RestartContext(ctx)
 }

@@ -59,21 +59,29 @@ func TestTier1RedirectErrorsAndContentNegotiation(t *testing.T) {
 		t.Fatal(err)
 	}
 	var negotiated struct {
-		OK   bool `json:"ok"`
-		Data struct {
-			Quote struct {
-				Quote string `json:"quote"`
-			} `json:"quote"`
-			TotalQuotes int `json:"total_quotes"`
-		} `json:"data"`
+		OK   bool            `json:"ok"`
+		Data json.RawMessage `json:"data"`
 	}
 	decodeErr := json.NewDecoder(response.Body).Decode(&negotiated)
 	response.Body.Close()
 	if response.StatusCode != http.StatusOK || !strings.Contains(response.Header.Get("Content-Type"), "application/json") {
 		t.Fatalf("JSON content negotiation status=%d content-type=%q", response.StatusCode, response.Header.Get("Content-Type"))
 	}
-	if decodeErr != nil || !negotiated.OK || negotiated.Data.Quote.Quote == "" || negotiated.Data.TotalQuotes == 0 {
-		t.Fatalf("JSON content negotiation returned invalid quote data: decode=%v envelope=%+v", decodeErr, negotiated)
+	if decodeErr != nil || !negotiated.OK || len(negotiated.Data) == 0 {
+		t.Fatalf("JSON content negotiation returned invalid homepage data: decode=%v envelope=%+v", decodeErr, negotiated)
+	}
+	canonicalResponse, err := http.Get(baseURL() + "/api/v1/homepage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var canonical struct {
+		OK   bool            `json:"ok"`
+		Data json.RawMessage `json:"data"`
+	}
+	canonicalErr := json.NewDecoder(canonicalResponse.Body).Decode(&canonical)
+	canonicalResponse.Body.Close()
+	if canonicalResponse.StatusCode != http.StatusOK || canonicalErr != nil || !canonical.OK || string(negotiated.Data) != string(canonical.Data) {
+		t.Fatalf("homepage JSON response does not match the canonical API route: status=%d error=%v", canonicalResponse.StatusCode, canonicalErr)
 	}
 }
 
@@ -135,7 +143,7 @@ func TestTier2NoJavaScriptPreferenceFormAndCSRF(t *testing.T) {
 		emulation.SetScriptExecutionDisabled(true),
 		chromedp.Navigate(browserBaseURL()+"/server/preferences?lang=fr"),
 		chromedp.Click(`form[action="/server/preferences"] button[type="submit"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#quote-text`, chromedp.ByQuery),
+		chromedp.WaitVisible(`#homepage-section-explore`, chromedp.ByQuery),
 		chromedp.OuterHTML(`html`, &html),
 	); err != nil {
 		t.Fatal(err)
@@ -330,38 +338,38 @@ func TestTier3OwnerTokenManagementAndMCP(t *testing.T) {
 		_ = chromedp.Run(ctx, chromedp.Location(&currentURL), chromedp.OuterHTML(`html`, &currentHTML))
 		t.Fatalf("linked-token creation failed: %v url=%s page=%s", createErr, currentURL, pageDiagnostic(currentHTML))
 	}
-	if err := chromedp.Run(ctx, chromedp.Poll(`document.querySelector('article[id^="token-"] .copy-value') !== null`, nil, chromedp.WithPollingTimeout(15*time.Second))); err != nil {
+	if err := chromedp.Run(ctx, chromedp.Poll(`document.querySelector('li[id^="token-"] .copy-value') !== null`, nil, chromedp.WithPollingTimeout(15*time.Second))); err != nil {
 		var currentURL, currentHTML string
 		_ = chromedp.Run(ctx, chromedp.Location(&currentURL), chromedp.OuterHTML(`html`, &currentHTML))
 		t.Fatalf("linked-token card did not render after creation: wait=%v click=%v url=%s page=%s", err, createClickErr, currentURL, pageDiagnostic(currentHTML))
 	}
-	var linkedToken, articleID string
+	var linkedToken, tokenItemID string
 	if err := chromedp.Run(ctx,
-		chromedp.Text(`article[id^="token-"] .copy-value`, &linkedToken, chromedp.ByQuery),
-		chromedp.Evaluate(`document.querySelector('article[id^="token-"]')?.id || ""`, &articleID),
+		chromedp.Text(`li[id^="token-"] .copy-value`, &linkedToken, chromedp.ByQuery),
+		chromedp.Evaluate(`document.querySelector('li[id^="token-"]')?.id || ""`, &tokenItemID),
 	); err != nil {
 		t.Fatal(err)
 	}
 	linkedToken = strings.TrimSpace(linkedToken)
-	if !ownerTokenPattern.MatchString(linkedToken) || articleID == "" {
-		t.Fatalf("linked-token creation returned token=%t article=%q", ownerTokenPattern.MatchString(linkedToken), articleID)
+	if !ownerTokenPattern.MatchString(linkedToken) || tokenItemID == "" {
+		t.Fatalf("linked-token creation returned token=%t article=%q", ownerTokenPattern.MatchString(linkedToken), tokenItemID)
 	}
 
-	linkedID := strings.TrimPrefix(articleID, "token-")
+	linkedID := strings.TrimPrefix(tokenItemID, "token-")
 	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.querySelector('#`+articleID+` details').open = true`, nil),
-		chromedp.SetValue(`#`+articleID+` form[action$="/update"] input[name="name"]`, `e2e-renamed-client`, chromedp.ByQuery),
+		chromedp.Evaluate(`document.querySelector('#`+tokenItemID+` details').open = true`, nil),
+		chromedp.SetValue(`#`+tokenItemID+` form[action$="/update"] input[name="name"]`, `e2e-renamed-client`, chromedp.ByQuery),
 	); err != nil {
 		t.Fatal(err)
 	}
-	_, renameClickErr := chromedp.RunResponse(ctx, chromedp.Evaluate(`document.querySelector('#`+articleID+` form[action$="/update"]').requestSubmit()`, nil))
-	if err := chromedp.Run(ctx, chromedp.Poll(`document.querySelector('#`+articleID+` h3')?.textContent === 'e2e-renamed-client'`, nil, chromedp.WithPollingTimeout(15*time.Second))); err != nil {
+	_, renameClickErr := chromedp.RunResponse(ctx, chromedp.Evaluate(`document.querySelector('#`+tokenItemID+` form[action$="/update"]').requestSubmit()`, nil))
+	if err := chromedp.Run(ctx, chromedp.Poll(`document.querySelector('#`+tokenItemID+` h3')?.textContent === 'e2e-renamed-client'`, nil, chromedp.WithPollingTimeout(15*time.Second))); err != nil {
 		var currentURL, currentHTML string
 		_ = chromedp.Run(ctx, chromedp.Location(&currentURL), chromedp.OuterHTML(`html`, &currentHTML))
 		t.Fatalf("linked-token rename did not render: wait=%v click=%v url=%s page=%s", err, renameClickErr, currentURL, pageDiagnostic(currentHTML))
 	}
 	var renamedHTML string
-	if err := chromedp.Run(ctx, chromedp.OuterHTML(`#`+articleID, &renamedHTML)); err != nil {
+	if err := chromedp.Run(ctx, chromedp.OuterHTML(`#`+tokenItemID, &renamedHTML)); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(renamedHTML, "e2e-renamed-client") {
@@ -369,12 +377,23 @@ func TestTier3OwnerTokenManagementAndMCP(t *testing.T) {
 	}
 
 	var revealedHTML string
-	revealClickErr := chromedp.Run(ctx, chromedp.Click(`#`+articleID+` form[action$="/reveal"] button[type="submit"]`, chromedp.ByQuery))
-	if err := chromedp.Run(ctx,
-		chromedp.WaitReady(`#linked-token-value-`+linkedID, chromedp.ByQuery),
-		chromedp.OuterHTML(`#`+articleID, &revealedHTML),
-	); err != nil {
-		t.Fatalf("linked-token reveal did not render: wait=%v click=%v", err, revealClickErr)
+	revealCtx, cancelReveal := context.WithTimeout(ctx, 20*time.Second)
+	revealResponse, revealClickErr := chromedp.RunResponse(revealCtx,
+		chromedp.Evaluate(`document.querySelector('#`+tokenItemID+` form[action$="/reveal"]').requestSubmit()`, nil),
+	)
+	revealWaitErr := chromedp.Run(revealCtx,
+		chromedp.Poll(`document.querySelector('#linked-token-value-`+linkedID+`')?.textContent.trim().length > 0`, nil, chromedp.WithPollingTimeout(15*time.Second)),
+		chromedp.OuterHTML(`#`+tokenItemID, &revealedHTML),
+	)
+	cancelReveal()
+	if revealClickErr != nil || revealWaitErr != nil {
+		var currentURL, currentHTML string
+		_ = chromedp.Run(ctx, chromedp.Location(&currentURL), chromedp.OuterHTML(`html`, &currentHTML))
+		status := 0
+		if revealResponse != nil {
+			status = int(revealResponse.Status)
+		}
+		t.Fatalf("linked-token reveal did not render: wait=%v submit=%v status=%d url=%s page=%s", revealWaitErr, revealClickErr, status, currentURL, pageDiagnostic(currentHTML))
 	}
 	if !strings.Contains(revealedHTML, linkedToken) {
 		t.Fatal("explicit reveal did not display the linked token")
@@ -383,7 +402,7 @@ func TestTier3OwnerTokenManagementAndMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	var maskedHTML string
-	if err := chromedp.Run(ctx, chromedp.OuterHTML(`#`+articleID, &maskedHTML)); err != nil {
+	if err := chromedp.Run(ctx, chromedp.OuterHTML(`#`+tokenItemID, &maskedHTML)); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(maskedHTML, linkedToken) {
@@ -442,17 +461,17 @@ func TestTier3OwnerTokenManagementAndMCP(t *testing.T) {
 		t.Fatalf("linked-token MCP tools/call returned no quote result: %v", err)
 	}
 
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('#`+articleID+` button[popovertarget="rotate-token-`+linkedID+`"]')?.click()`, nil)); err != nil {
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('#`+tokenItemID+` button[popovertarget="rotate-token-`+linkedID+`"]')?.click()`, nil)); err != nil {
 		t.Fatalf("open linked-token rotation confirmation: %v", err)
 	}
 	if err := chromedp.Run(ctx, chromedp.WaitVisible(`#rotate-token-`+linkedID+`:popover-open`, chromedp.ByQuery)); err != nil {
 		t.Fatalf("linked-token rotation confirmation did not open: %v", err)
 	}
-	if _, err := chromedp.RunResponse(ctx, chromedp.Evaluate(`(() => { const form = document.querySelector('#`+articleID+` form[action$="/rotate"]'); form.requestSubmit(form.querySelector('button[name="confirm"]')); })()`, nil)); err != nil {
+	if _, err := chromedp.RunResponse(ctx, chromedp.Evaluate(`(() => { const form = document.querySelector('#`+tokenItemID+` form[action$="/rotate"]'); form.requestSubmit(form.querySelector('button[name="confirm"]')); })()`, nil)); err != nil {
 		t.Fatalf("linked token rotation: %v", err)
 	}
 	var rotatedHTML string
-	if err := chromedp.Run(ctx, chromedp.OuterHTML(`#`+articleID, &rotatedHTML)); err != nil {
+	if err := chromedp.Run(ctx, chromedp.OuterHTML(`#`+tokenItemID, &rotatedHTML)); err != nil {
 		t.Fatal(err)
 	}
 	rotatedToken := ownerTokenPattern.FindString(rotatedHTML)
@@ -488,16 +507,16 @@ func TestTier3OwnerTokenManagementAndMCP(t *testing.T) {
 	}
 	requireResponseStatus(t, response, http.StatusOK)
 
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('#`+articleID+` details').open = true`, nil)); err != nil {
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('#`+tokenItemID+` details').open = true`, nil)); err != nil {
 		t.Fatalf("open linked-token actions before revoke: %v", err)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('#`+articleID+` button[popovertarget="revoke-token-`+linkedID+`"]')?.click()`, nil)); err != nil {
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('#`+tokenItemID+` button[popovertarget="revoke-token-`+linkedID+`"]')?.click()`, nil)); err != nil {
 		t.Fatalf("open linked-token revoke confirmation: %v", err)
 	}
 	if err := chromedp.Run(ctx, chromedp.WaitVisible(`#revoke-token-`+linkedID+`:popover-open`, chromedp.ByQuery)); err != nil {
 		t.Fatalf("linked-token revoke confirmation did not open: %v", err)
 	}
-	if _, err := chromedp.RunResponse(ctx, chromedp.Evaluate(`(() => { const form = document.querySelector('#`+articleID+` form[action$="/revoke"]'); form.requestSubmit(form.querySelector('button[name="confirm"]')); })()`, nil)); err != nil {
+	if _, err := chromedp.RunResponse(ctx, chromedp.Evaluate(`(() => { const form = document.querySelector('#`+tokenItemID+` form[action$="/revoke"]'); form.requestSubmit(form.querySelector('button[name="confirm"]')); })()`, nil)); err != nil {
 		t.Fatalf("linked token revoke: %v", err)
 	}
 	if err := chromedp.Run(ctx, chromedp.Navigate(browserBaseURL()+"/server/preferences/tokens")); err != nil {
@@ -637,6 +656,9 @@ func TestTier3FullInternalPageAndAssetCrawl(t *testing.T) {
 			continue
 		}
 		path = parsed.RequestURI()
+		if parsed.Path == "/api/v1/server/graphql" && parsed.RawQuery == "" {
+			path += "?" + url.Values{"query": {"{randomQuote{anime character quote}}"}}.Encode()
+		}
 		visited[path] = true
 		response, err := client.Get(baseURL() + path)
 		if err != nil {

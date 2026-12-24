@@ -72,7 +72,6 @@ done
 # State-changing, credential-gated, and binary routes are not content-negotiation
 # cases; the public autodiscover metadata route is included below.
 api_routes=(
-  "/api"
   "/api/v1"
   "/api/autodiscover"
   "/api/healthz"

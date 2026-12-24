@@ -189,6 +189,11 @@ func TestConfigValidationAndDisabledLifecycle(t *testing.T) {
 	if err := manager.Restart(); err != nil {
 		t.Fatalf("restart disabled config: %v", err)
 	}
+	updateContext, stopUpdate := context.WithCancel(context.Background())
+	stopUpdate()
+	if err := manager.UpdateConfigContext(updateContext, valid); err != context.Canceled {
+		t.Fatalf("canceled I2P update error = %v, want context.Canceled", err)
+	}
 	if _, err := manager.RegenerateAddress(); err == nil {
 		t.Fatal("regenerate address succeeded while disabled")
 	}

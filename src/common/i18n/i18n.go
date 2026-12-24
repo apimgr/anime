@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/text/feature/plural"
 	xlanguage "golang.org/x/text/language"
@@ -119,6 +120,37 @@ func TranslateFormat(language, key string, arguments map[string]string) string {
 		value = strings.ReplaceAll(value, "{"+name+"}", replacement)
 	}
 	return value
+}
+
+// FormatTimeInZone renders a timestamp with the locale catalog's date-time layout.
+func FormatTimeInZone(value time.Time, language string, zone *time.Location) string {
+	if zone == nil {
+		zone = time.UTC
+	}
+	localized := value.In(zone)
+	layout := Translate(language, "format.datetime")
+	if layout == "format.datetime" || layout == "" {
+		layout = "January 02, 2006 at 15:04:05 MST"
+	}
+	result := localized.Format(layout)
+	if localized.Hour() < 12 {
+		result = strings.ReplaceAll(result, "AM", Translate(language, "format.am"))
+	} else {
+		result = strings.ReplaceAll(result, "PM", Translate(language, "format.pm"))
+	}
+	digits := Translate(language, "format.digits")
+	if digits != "format.digits" && len([]rune(digits)) == 10 {
+		var output strings.Builder
+		for _, character := range result {
+			if character >= '0' && character <= '9' {
+				output.WriteRune([]rune(digits)[character-'0'])
+			} else {
+				output.WriteRune(character)
+			}
+		}
+		result = output.String()
+	}
+	return result
 }
 
 func TranslatePlural(language, key string, count int) string {

@@ -24,7 +24,10 @@ type cliVersion struct {
 }
 
 type autodiscoverResponse struct {
-	API struct {
+	Name  string `json:"name"`
+	Onion string `json:"onion,omitempty"`
+	I2P   string `json:"i2p,omitempty"`
+	API   struct {
 		CurrentVersion string `json:"current_version"`
 	} `json:"api"`
 	Server struct {
@@ -53,12 +56,18 @@ func (s *Server) handleAutodiscover(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, http.StatusServiceUnavailable, "client update metadata is temporarily unavailable")
 		return
 	}
-	response := autodiscoverResponse{CLIVersions: versions}
+	response := autodiscoverResponse{Name: "anime", CLIVersions: versions}
 	response.API.CurrentVersion = "v1"
 	response.Server.Version = Version
 	response.Server.APIVersion = "v1"
 	if s.cfg != nil {
 		response.CLIMinVersion = strings.TrimSpace(s.cfg.Server.Update.CLIMinVersion)
+		if s.cfg.Server.Tor.Expose && s.torManager != nil {
+			response.Onion = s.torManager.OnionAddress()
+		}
+		if s.cfg.Server.I2P.Expose && s.i2pManager != nil {
+			response.I2P = s.i2pManager.Status().Hostname
+		}
 	}
 	w.Header().Set("Cache-Control", "public, max-age=300")
 	respondJSON(w, http.StatusOK, response)

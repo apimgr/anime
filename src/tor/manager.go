@@ -30,6 +30,7 @@ import (
 // Config contains the settings accepted under server.tor.
 type Config struct {
 	Binary                    string `yaml:"binary" json:"binary"`
+	Expose                    bool   `yaml:"expose" json:"expose"`
 	UseNetwork                bool   `yaml:"use_network" json:"use_network"`
 	MaxCircuits               int    `yaml:"max_circuits" json:"max_circuits"`
 	StartupTimeout            int    `yaml:"startup_timeout" json:"startup_timeout"`
@@ -219,6 +220,17 @@ func (m *Manager) OnionAddress() string { return m.Status().Hostname }
 
 // UpdateConfig replaces the operator settings and restarts the dedicated process.
 func (m *Manager) UpdateConfig(cfg Config) error {
+	return m.UpdateConfigContext(m.ctx, cfg)
+}
+
+// UpdateConfigContext applies settings and bounds process startup by ctx.
+func (m *Manager) UpdateConfigContext(ctx context.Context, cfg Config) error {
+	if ctx == nil {
+		return errors.New("tor update context is required")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
@@ -239,15 +251,20 @@ func (m *Manager) UpdateConfig(cfg Config) error {
 		_ = svc.listener.Close()
 	}
 	m.publishBackend(nil)
-	return m.start(m.ctx)
+	return m.start(ctx)
 }
 
 // Restart stops and recreates the dedicated Tor process with its current config.
 func (m *Manager) Restart() error {
+	return m.RestartContext(m.ctx)
+}
+
+// RestartContext restarts the dedicated Tor process within ctx.
+func (m *Manager) RestartContext(ctx context.Context) error {
 	m.mu.RLock()
 	cfg := m.cfg
 	m.mu.RUnlock()
-	return m.UpdateConfig(cfg)
+	return m.UpdateConfigContext(ctx, cfg)
 }
 
 // RegenerateAddress removes the persisted hidden-service keys and waits for a new address.

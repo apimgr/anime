@@ -77,42 +77,6 @@ func loadOrCreateSecrets(configPath string, cfg *Config) error {
 	if err != nil || len(key) != 32 {
 		return fmt.Errorf("server.security.encryption_key must be base64-encoded 32-byte key material")
 	}
-	dataValues, hasData := values["data"].(map[string]interface{})
-	if !hasData {
-		dataValues = map[string]interface{}{}
-	}
-	cve, hasCVE := dataValues["cve"].(map[string]interface{})
-	if !hasCVE {
-		cve = map[string]interface{}{}
-	}
-	storedAPIKey := stringValue(cve["api_key"])
-	if storedAPIKey == "" {
-		storedAPIKey = cfg.Data.CVE.APIKey
-	}
-	if storedAPIKey != "" {
-		plainAPIKey := storedAPIKey
-		if strings.HasPrefix(storedAPIKey, "enc:v1:") {
-			plain, err := decryptConfigSecret(key, storedAPIKey)
-			if err != nil {
-				return fmt.Errorf("decrypt NVD API key: %w", err)
-			}
-			plainAPIKey = plain
-		} else {
-			encrypted, err := encryptConfigSecret(key, storedAPIKey)
-			if err != nil {
-				return fmt.Errorf("encrypt NVD API key: %w", err)
-			}
-			storedAPIKey = encrypted
-			needsWrite = true
-		}
-		if stringValue(cve["api_key"]) != storedAPIKey {
-			cve["api_key"] = storedAPIKey
-			dataValues["cve"] = cve
-			values["data"] = dataValues
-			needsWrite = true
-		}
-		cfg.Data.CVE.APIKey = plainAPIKey
-	}
 	if version == 0 {
 		version = cfg.Server.Security.EncryptionKeyVersion
 	}

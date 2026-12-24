@@ -10,6 +10,7 @@
 ## CRITICAL - ALWAYS DO
 - Keep every required page server-rendered, mobile-first, and WCAG 2.1 AA accessible.
 - Use the shared design tokens, page shell, navigation, error templates, and components.
+- Use the layered `common.css`, `components.css`, and `public.css` architecture; generate configuration-dependent runtime CSS instead of storing it.
 - Preserve usability without JavaScript except for the explicitly interactive API explorers.
 - Verify pages at the viewports, themes, and states specified in AI.md.
 

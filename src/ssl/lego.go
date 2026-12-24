@@ -1,6 +1,7 @@
 package ssl
 
 import (
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -11,6 +12,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -29,6 +31,53 @@ const letsEncryptProduction = "https://acme-v02.api.letsencrypt.org/directory"
 const letsEncryptStaging = "https://acme-staging-v02.api.letsencrypt.org/directory"
 
 var dnsEnvironmentMu sync.Mutex
+
+type contextTransport struct {
+	ctx  context.Context
+	base http.RoundTripper
+}
+
+type cancelResponseBody struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+	stop   func() bool
+	once   sync.Once
+}
+
+func (body *cancelResponseBody) Close() error {
+	var err error
+	body.once.Do(func() {
+		err = body.ReadCloser.Close()
+		body.stop()
+		body.cancel()
+	})
+	return err
+}
+
+func (transport contextTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if err := transport.ctx.Err(); err != nil {
+		return nil, err
+	}
+	base := transport.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	ctx, cancel := context.WithCancel(transport.ctx)
+	stop := context.AfterFunc(request.Context(), cancel)
+	response, err := base.RoundTrip(request.Clone(ctx))
+	if err != nil {
+		stop()
+		cancel()
+		return nil, err
+	}
+	if response.Body == nil {
+		stop()
+		cancel()
+		return response, nil
+	}
+	response.Body = &cancelResponseBody{ReadCloser: response.Body, cancel: cancel, stop: stop}
+	return response, nil
+}
 
 type challengeStore struct {
 	mu              sync.RWMutex
@@ -204,7 +253,15 @@ func (m *Manager) certificatePaths(domains []string) (string, string, error) {
 
 // RenewIfDue issues or renews the app-managed certificate when it expires within seven days.
 func (m *Manager) RenewIfDue() (bool, time.Time, error) {
-	renewed, expiry, err := m.renewIfDue()
+	return m.RenewIfDueContext(context.Background())
+}
+
+// RenewIfDueContext renews the managed certificate using ctx for ACME requests.
+func (m *Manager) RenewIfDueContext(ctx context.Context) (bool, time.Time, error) {
+	if ctx == nil {
+		return false, time.Time{}, errors.New("certificate renewal context is required")
+	}
+	renewed, expiry, err := m.renewIfDue(ctx)
 	if err != nil {
 		message := err.Error()
 		for _, secret := range m.config.LetsEncrypt.DNSCredentials {
@@ -217,7 +274,10 @@ func (m *Manager) RenewIfDue() (bool, time.Time, error) {
 	return renewed, expiry, nil
 }
 
-func (m *Manager) renewIfDue() (bool, time.Time, error) {
+func (m *Manager) renewIfDue(ctx context.Context) (bool, time.Time, error) {
+	if err := ctx.Err(); err != nil {
+		return false, time.Time{}, err
+	}
 	domains := configuredDomains(m.config.FQDN)
 	domain := ""
 	if len(domains) > 0 {
@@ -265,7 +325,7 @@ func (m *Manager) renewIfDue() (bool, time.Time, error) {
 	} else {
 		legoConfig.CADirURL = letsEncryptProduction
 	}
-	legoConfig.HTTPClient = &http.Client{Timeout: 2 * time.Minute}
+	legoConfig.HTTPClient = &http.Client{Timeout: 2 * time.Minute, Transport: contextTransport{ctx: ctx, base: http.DefaultTransport}}
 	client, err := lego.NewClient(legoConfig)
 	if err != nil {
 		return false, time.Time{}, err

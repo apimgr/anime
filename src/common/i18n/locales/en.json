@@ -7,6 +7,51 @@
     "version": "1.0.0",
     "translators": []
   },
+  "health": {
+    "section": {
+      "version": "Version",
+      "runtime": "Runtime",
+      "features": "Features",
+      "checks": "Component Status",
+      "stats": "Server Statistics"
+    },
+    "feature": {
+      "tor": "🧅 Tor",
+      "i2p": "🔗 I2P",
+      "geoip": "🌍 GeoIP"
+    },
+    "check": {
+      "database": "🗄️ Database",
+      "cache": "💾 Cache",
+      "disk": "💿 Disk",
+      "scheduler": "⏰ Scheduler",
+      "geoip": "🌍 GeoIP",
+      "geoip_asn": "🌍 GeoIP ASN",
+      "geoip_country": "🌍 GeoIP country",
+      "geoip_city_ipv4": "🌍 GeoIP city IPv4",
+      "geoip_city_ipv6": "🌍 GeoIP city IPv6",
+      "cve_nvd": "🛡️ NVD CVE data",
+      "trivy_db": "🛡️ Trivy database",
+      "data_quotes": "📄 Data: quotes",
+      "tor": "🧅 Tor",
+      "i2p": "🔗 I2P",
+      "unknown": "Check: {key}"
+    },
+    "check_kind": {
+      "blocklist": "🛡️ Blocklist: {id}"
+    },
+    "degraded_reasons_title": "Degraded reasons",
+    "degraded_reasons": {
+      "server_token_invalid": "The operator token is invalid",
+      "secrets_unreadable": "The secrets file could not be read",
+      "config_conflict": "Conflicting configuration aliases",
+      "config_migration_failed": "A legacy configuration value could not be migrated"
+    },
+    "maintenance": {
+      "database_connection": "Database connection failed",
+      "disk_full": "Disk space is critically low"
+    }
+  },
   "preferences": {
     "page_title": "Preferences",
     "page_description": "Choose the appearance, language, and privacy settings used by this browser.",
@@ -66,7 +111,11 @@
     "offline_heading": "You are offline",
     "offline_message": "This page could not be loaded and no cached copy is available. Check your connection and try again.",
     "close_notification": "Close notification",
-    "close_dialog": "Close dialog"
+    "close_dialog": "Close dialog",
+    "notifications": "Notifications",
+    "copy_onion_address": "Copy onion address",
+    "copy_i2p_address": "Copy I2P address",
+    "dismiss_announcement": "An announcement is available"
   },
   "frontend": {
     "api_error": "The request could not be completed. Please try again.",
@@ -110,6 +159,7 @@
     "security": "Security",
     "source_code": "Source code",
     "copyright": "{app_name} · MIT License · Version {version}",
+    "made_with": "Made with",
     "last_update": "Last update: {build_date}"
   },
   "consent": {
@@ -454,12 +504,27 @@
       "timestamp": "Timestamp",
       "features": "Features",
       "enabled": "enabled",
+      "geoip_active": "always active",
       "disabled": "disabled",
       "checks": "Checks",
       "database": "Database",
-      "cache": "Cache",
-      "disk": "Disk",
-      "scheduler": "Scheduler",
+      "cache": "💾 Cache",
+      "disk": "💿 Disk",
+      "scheduler": "⏰ Scheduler",
+      "check": {
+        "geoip_asn": "🌍 GeoIP ASN",
+        "geoip_country": "🌍 GeoIP country",
+        "geoip_city_ipv4": "🌍 GeoIP city IPv4",
+        "geoip_city_ipv6": "🌍 GeoIP city IPv6",
+        "cve_nvd": "🛡️ NVD CVE data",
+        "trivy_db": "🛡️ Trivy database",
+        "data_quotes": "📄 Data: quotes",
+        "tor": "🧅 Tor",
+        "i2p": "🔗 I2P"
+      },
+      "check_kind": {
+        "blocklist": "🛡️ Blocklist: {id}"
+      },
       "statistics": "Statistics",
       "total_requests": "Total requests",
       "requests_24h": "Requests in last 24 hours",
@@ -477,15 +542,53 @@
         "unavailable": "Unavailable",
         "building": "Building",
         "running": "Running",
-        "no_provider": "No provider"
-      }
+        "no_provider": "No provider",
+        "maintenance": "Maintenance",
+        "restart_required": "Restart required",
+        "shutting_down": "Shutting down",
+        "yes": "Yes",
+        "no": "No"
+      },
+      "check_component": "Component",
+      "refresh": "Refresh",
+      "last_checked": "Last checked",
+      "pause": "Pause",
+      "resume": "Resume",
+      "auto_refresh_prefix": "Auto-refreshing in",
+      "seconds_suffix": "s",
+      "guidance": "Service guidance",
+      "restart_required": "The service must be restarted to apply configuration changes.",
+      "restart_reason": "Setting requiring restart: {reason}",
+      "copy": "Copy",
+      "maintenance": "The service is currently in maintenance mode.",
+      "duration": {
+        "day": "day",
+        "days": "days",
+        "hour": "hour",
+        "hours": "hours",
+        "minute": "minute",
+        "minutes": "minutes",
+        "second": "second",
+        "seconds": "seconds"
+      },
+      "db_locality": "Database locality",
+      "reason": "Reason",
+      "since": "Since",
+      "self_healing": "Self-healing",
+      "attempts": "Attempts",
+      "exhausted": "Limit reached",
+      "last_attempt": "Last attempt",
+      "next_attempt": "Next attempt"
     },
     "swagger": {
       "title": "REST API documentation",
       "description": "REST routes for the read-only Anime Quotes API.",
+      "javascript_required": "Interactive documentation needs JavaScript",
+      "javascript_description": "Enable JavaScript to use this explorer, or open the plain API endpoint.",
       "openapi_spec": "Machine-readable OpenAPI 3.1 specification",
       "random_quote": "Get a random quote",
       "search_quotes": "Search quotes",
+      "filter_label": "Search API operations",
       "search_details": "Optional case-insensitive q, anime, and character filters; values are limited to 256 characters.",
       "health_statistics": "Health and statistics",
       "graphql_link": "Open the GraphQL explorer",
@@ -494,8 +597,12 @@
     "graphql": {
       "title": "GraphQL explorer",
       "description": "Run read-only GraphQL queries against the Anime Quotes API.",
+      "javascript_required": "Interactive GraphQL needs JavaScript",
+      "javascript_description": "Enable JavaScript to use this explorer, or submit a query with a text browser.",
       "query": "Query",
       "query_label": "GraphQL query",
+      "variables_label": "GraphQL variables",
+      "response_label": "GraphQL response",
       "run_query": "Run query",
       "result": "Result",
       "post_json": "Send a POST request with JSON to the GraphQL endpoint."
@@ -1008,5 +1115,18 @@
         "description": "Try the API with curl commands."
       }
     }
+  },
+  "format": {
+    "date": "01/02/2006",
+    "time": "3:04 PM",
+    "datetime": "January 02, 2006 at 15:04:05 MST",
+    "am": "AM",
+    "pm": "PM",
+    "digits": "0123456789"
+  },
+  "update": {
+    "available": "A new version is available.",
+    "now": "Update now",
+    "later": "Later"
   }
 }

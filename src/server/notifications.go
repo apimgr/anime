@@ -151,7 +151,19 @@ func (s *Server) sendOperatorEvent(name, severity, message, executionID string, 
 			}
 			attributes[key] = value
 		}
-		_ = logging.RecordAudit(logging.AuditRecord{Event: name, Category: category, Severity: level, Actor: actor, Target: map[string]any{"type": "event", "id": executionID}, Details: attributes, Result: result, UserAgent: userAgent})
+		auditEvent := name
+		switch name {
+		case "maintenance_entered":
+			auditEvent = "server.maintenance_entered"
+		case "maintenance_recovered":
+			auditEvent = "server.maintenance_exited"
+		case "self_healing_exhausted":
+			auditEvent = "server.self_healing_exhausted"
+		}
+		_ = logging.RecordAudit(logging.AuditRecord{Event: auditEvent, Category: category, Severity: level, Actor: actor, Target: map[string]any{"type": "event", "id": executionID}, Details: attributes, Result: result, UserAgent: userAgent})
+	}
+	if s.cfg != nil && ((name == "maintenance_entered" && !s.cfg.Server.Maintenance.Notify.OnEnter) || (name == "maintenance_recovered" && !s.cfg.Server.Maintenance.Notify.OnExit)) {
+		return nil
 	}
 	if s.notificationDispatcher == nil {
 		s.configureNotificationDispatcher()

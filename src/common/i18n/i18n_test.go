@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestRequiredLocalesHaveMatchingKeys(t *testing.T) {
@@ -24,6 +25,23 @@ func TestTranslationFallbackAndDirection(t *testing.T) {
 	}
 	if got := Direction("ar"); got != "rtl" {
 		t.Fatalf("Arabic direction=%q", got)
+	}
+}
+
+func TestFormatTimeInZoneUsesLocaleLayoutAndDigits(t *testing.T) {
+	instant := time.Date(2026, 12, 22, 17, 4, 5, 0, time.UTC)
+	zone, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := FormatTimeInZone(instant, "en", zone); got != "December 22, 2026 at 12:04:05 EST" {
+		t.Fatalf("English timestamp = %q", got)
+	}
+	if got := FormatTimeInZone(instant, "de", zone); got != "22.12.2026 12:04:05 EST" {
+		t.Fatalf("German timestamp = %q", got)
+	}
+	if got := FormatTimeInZone(instant, "ar", zone); got != "٢٢/١٢/٢٠٢٦ ١٢:٠٤:٠٥ م EST" {
+		t.Fatalf("Arabic timestamp = %q", got)
 	}
 }
 

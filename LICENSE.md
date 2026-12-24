@@ -28,6 +28,7 @@ This software includes the following third-party libraries:
 
 | Library | Version | License | Copyright |
 |---------|---------|---------|-----------|
+| GraphiQL | 2.4.7 | MIT | 2021 GraphQL Contributors |
 | github.com/ProtonMail/go-crypto | v1.5.2 | BSD-3-Clause | 2009 The Go Authors |
 | github.com/antlr4-go/antlr/v4 | v4.13.0 | BSD-3-Clause | 2012-2023 The ANTLR Project |
 | github.com/aymanbagabas/go-osc52/v2 | v2.0.1 | MIT | 2022 Ayman Bagabas |
@@ -76,6 +77,9 @@ This software includes the following third-party libraries:
 | golang.org/x/term | v0.48.0 | BSD-3-Clause | 2009 The Go Authors |
 | golang.org/x/text | v0.44.0 | BSD-3-Clause | 2009 The Go Authors |
 | gopkg.in/yaml.v3 | v3.0.1 | MIT | The Go-YAML Authors |
+| React | 18.3.1 | MIT | Facebook, Inc. and its affiliates |
+| ReactDOM | 18.3.1 | MIT | Facebook, Inc. and its affiliates |
+| swagger-ui-dist | 5.36.0 | Apache-2.0 | SmartBear Software and Swagger UI contributors |
 | modernc.org/libc | v1.79.0 | MIT | 2017 The Libc Authors |
 | modernc.org/mathutil | v1.7.1 | BSD-3-Clause | 2014 The mathutil Authors |
 | modernc.org/memory | v1.12.1 | BSD-3-Clause | 2017 The Memory Authors |

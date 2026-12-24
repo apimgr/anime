@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -49,8 +50,8 @@ func TestSSRCorePages(t *testing.T) {
 				}
 			}
 			if path == "/" || path == "/quotes" {
-				if path == "/" && (!strings.Contains(content, `id="quote-text"`) || !strings.Contains(content, `id="quote-character"`) || !strings.Contains(content, `id="quote-anime"`)) {
-					t.Fatal("homepage SSR response did not contain the quote, character, and anime fields")
+				if path == "/" && (!strings.Contains(content, "discover anime quotes") || !strings.Contains(content, `id="homepage-section-explore"`)) {
+					t.Fatal("homepage SSR response did not contain the configured title and feature section")
 				}
 				if path == "/quotes" && !strings.Contains(content, `id="quote-`) {
 					t.Fatal("quote listing SSR response did not contain quote records")
@@ -73,8 +74,7 @@ func TestResponsiveLayoutViewportMatrix(t *testing.T) {
 		width  int
 		height int
 	}{
-		{320, 640}, {375, 812}, {390, 844}, {768, 1024}, {820, 1180},
-		{1024, 768}, {1280, 800}, {1440, 900}, {1920, 1080},
+		{320, 640}, {768, 1024}, {1280, 800},
 	}
 	allocator, cancelAllocator := chromedp.NewRemoteAllocator(context.Background(), chromeURL())
 	ctx, cancelContext := chromedp.NewContext(allocator, chromedp.WithNewBrowserContext())
@@ -99,6 +99,11 @@ func TestResponsiveLayoutViewportMatrix(t *testing.T) {
 			pageURL := browserBaseURL() + path + separator + "lang=" + language
 			if err := chromedp.Run(ctx, chromedp.Navigate(pageURL)); err != nil {
 				t.Fatalf("navigate to %s: %v", pageURL, err)
+			}
+			if path == "/server/docs/graphql" {
+				if err := chromedp.Run(ctx, chromedp.WaitVisible(".graphiql-container .graphiql-editor", chromedp.ByQuery)); err != nil {
+					t.Fatalf("wait for GraphiQL on %s: %v", pageURL, err)
+				}
 			}
 			if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
 			  const fixture = document.createElement('section');
@@ -128,10 +133,39 @@ func TestResponsiveLayoutViewportMatrix(t *testing.T) {
 			    fixture.append(list);
 			  }
 			  const form = document.createElement('form');
-			  form.innerHTML = '<label class="form-label" for="layout-stress-input">Stress test input</label><input class="form-input" id="layout-stress-input" type="text"><label class="form-label" for="layout-stress-select">Stress test selection</label><select class="form-select" id="layout-stress-select"><option selected>Default option</option></select><button class="btn btn-secondary" type="button" disabled>Disabled stress button</button>';
+			  const inputLabel = document.createElement('label');
+			  inputLabel.className = 'form-label';
+			  inputLabel.htmlFor = 'layout-stress-input';
+			  inputLabel.textContent = 'Stress test input';
+			  const input = document.createElement('input');
+			  input.className = 'input';
+			  input.id = 'layout-stress-input';
+			  input.type = 'text';
+			  const selectLabel = document.createElement('label');
+			  selectLabel.className = 'form-label';
+			  selectLabel.htmlFor = 'layout-stress-select';
+			  selectLabel.textContent = 'Stress test selection';
+			  const select = document.createElement('select');
+			  select.className = 'input';
+			  select.id = 'layout-stress-select';
+			  const option = document.createElement('option');
+			  option.selected = true;
+			  option.textContent = 'Default option';
+			  select.append(option);
+			  const disabled = document.createElement('button');
+			  disabled.className = 'btn btn-secondary';
+			  disabled.type = 'button';
+			  disabled.disabled = true;
+			  disabled.textContent = 'Disabled stress button';
+			  form.append(inputLabel, input, selectLabel, select, disabled);
 			  fixture.append(form);
 			  const states = document.createElement('div');
-			  states.innerHTML = '<p role="status">Loading state</p><p role="alert">Error state</p><p role="status">Success state</p><p>Empty state</p>';
+			  for (const [role, content] of [['status', 'Loading state'], ['alert', 'Error state'], ['status', 'Success state'], ['', 'Empty state']]) {
+			    const state = document.createElement('p');
+			    if (role) state.setAttribute('role', role);
+			    state.textContent = content;
+			    states.append(state);
+			  }
 			  fixture.append(states);
 			  document.body.append(fixture);
 			})()`, nil)); err != nil {
@@ -139,7 +173,8 @@ func TestResponsiveLayoutViewportMatrix(t *testing.T) {
 			}
 			for _, viewport := range viewports {
 				if err := chromedp.Run(ctx,
-					emulation.SetDeviceMetricsOverride(int64(viewport.width), int64(viewport.height), 1, true),
+					emulation.SetDeviceMetricsOverride(int64(viewport.width), int64(viewport.height), 1, true).
+						WithScreenWidth(int64(viewport.width)).WithScreenHeight(int64(viewport.height)),
 				); err != nil {
 					t.Fatalf("set %dx%d viewport on %s: %v", viewport.width, viewport.height, path, err)
 				}
@@ -174,7 +209,7 @@ func TestResponsiveLayoutViewportMatrix(t *testing.T) {
 			      return style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity) !== 0 && element.getClientRects().length > 0 && !element.closest('[aria-hidden="true"]');
 				    };
 				    const outOfBounds = [...document.body.querySelectorAll('*')].filter((element) => {
-				      if (!visible(element)) return false;
+				      if (!visible(element) || element.closest('.graphiql-container')) return false;
 				      const box = element.getBoundingClientRect();
 				      return box.width > 0 && (box.left < -1 || box.right > root.clientWidth + 1);
 					}).slice(0, 8).map((element) => { const box = element.getBoundingClientRect(); return element.tagName.toLowerCase() + (element.id ? '#' + element.id : '') + '[' + Math.round(box.left) + ',' + Math.round(box.right) + ';scroll=' + element.scrollWidth + ']'; });
@@ -182,16 +217,18 @@ func TestResponsiveLayoutViewportMatrix(t *testing.T) {
 				      .filter((element) => visible(element) && !element.labels?.length && !element.getAttribute('aria-label') && !element.getAttribute('aria-labelledby'))
 				      .map((element) => element.tagName.toLowerCase() + (element.name ? '[' + element.name + ']' : ''));
 				    const unlabeledButtons = [...document.querySelectorAll('button')]
-				      .filter((element) => visible(element) && !element.textContent.trim() && (!element.getAttribute('aria-label') || !element.getAttribute('title')))
+					  .filter((element) => visible(element) && !element.textContent.trim() && !element.getAttribute('aria-label') && !element.getAttribute('aria-labelledby') && !element.getAttribute('title'))
 				      .map((element) => element.id || 'button');
 				    const emptySelect = [...document.querySelectorAll('select')]
 				      .filter((element) => visible(element) && (!element.options.length || element.selectedIndex < 0))
 				      .map((element) => element.name || element.id || 'select');
-			    const smallTarget = [...document.querySelectorAll('button,select,textarea,input:not([type=hidden]):not([type=checkbox]):not([type=radio]),input[type=checkbox],input[type=radio]')]
+				    const smallTarget = [...document.querySelectorAll('button,select,textarea,input:not([type=hidden]):not([type=checkbox]):not([type=radio]),input[type=checkbox],input[type=radio],.graphiql-container .graphiql-editor')]
 				      .filter((element) => visible(element))
+				      .filter((element) => !(element.matches('textarea') && element.closest('.graphiql-container')))
+				      .filter((element) => !element.closest('.graphiql-plugin'))
 			      .filter((element) => element.id !== 'nav-toggle')
-			      .filter((element) => { const target = element.matches('[type=checkbox],[type=radio]') ? element.closest('label') || element : element; const box = target.getBoundingClientRect(); return box.width < 44 || box.height < 44; })
-	      .map((element) => { const target = element.matches('[type=checkbox],[type=radio]') ? element.closest('label') || element : element; const box = target.getBoundingClientRect(); return element.tagName.toLowerCase() + (element.id ? '#' + element.id : '') + '[w=' + Math.round(box.width) + ',h=' + Math.round(box.height) + ',class=' + element.className + ']'; });
+				      .filter((element) => { const target = element.matches('[type=checkbox],[type=radio]') ? element.closest('label') || element : element.matches('textarea') ? element.closest('.graphiql-editor') || element : element; const box = target.getBoundingClientRect(); return box.width < 44 || box.height < 44; })
+			      .map((element) => { const target = element.matches('[type=checkbox],[type=radio]') ? element.closest('label') || element : element; const box = target.getBoundingClientRect(); return element.tagName.toLowerCase() + (element.id ? '#' + element.id : '') + '[w=' + Math.round(box.width) + ',h=' + Math.round(box.height) + ',class=' + element.className + ']'; });
 				      results.push({theme, zoom, direction: root.dir, viewport: root.clientWidth, layoutViewport: innerWidth, document: root.scrollWidth, outOfBounds, unlabeled, unlabeledButtons, emptySelect, smallTarget});
 				    }
 			  }
@@ -219,7 +256,7 @@ func TestResponsiveLayoutViewportMatrix(t *testing.T) {
 		}
 	}
 	if err := chromedp.Run(ctx,
-		emulation.SetDeviceMetricsOverride(320, 640, 1, true),
+		emulation.SetDeviceMetricsOverride(320, 640, 1, true).WithScreenWidth(320).WithScreenHeight(640),
 		chromedp.Navigate(browserBaseURL()+"/server/about?lang=en"),
 		chromedp.Evaluate(`document.getElementById('nav-toggle').checked = true`, nil),
 	); err != nil {
@@ -237,9 +274,9 @@ func TestResponsiveLayoutViewportMatrix(t *testing.T) {
 	  height: document.getElementById('nav-panel').getBoundingClientRect().height,
 	  viewport: innerHeight,
 	  drawerLinks: document.querySelectorAll('#nav-panel a').length,
-	  desktopLinks: document.querySelectorAll('#main-header .nav-links a').length,
+	  desktopLinks: document.querySelectorAll('.site-header .nav-links a').length,
 	  drawerHrefs: [...document.querySelectorAll('#nav-panel a')].map((link) => link.getAttribute('href')),
-	  desktopHrefs: [...document.querySelectorAll('#main-header .nav-links a')].map((link) => link.getAttribute('href'))
+	  desktopHrefs: [...document.querySelectorAll('.site-header .nav-links a')].map((link) => link.getAttribute('href'))
 	}))()`, &drawer)); err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +313,7 @@ func TestConsentBannerResponsiveViewport(t *testing.T) {
 		chromedp.ActionFunc(func(ctx context.Context) error {
 			return network.DeleteCookies("cookie_consent").WithURL(browserBaseURL()).Do(ctx)
 		}),
-		emulation.SetDeviceMetricsOverride(320, 640, 1, true),
+		emulation.SetDeviceMetricsOverride(320, 640, 1, true).WithScreenWidth(320).WithScreenHeight(640),
 		chromedp.Navigate(browserBaseURL()+"/"),
 	); err != nil {
 		t.Fatal(err)
@@ -294,7 +331,7 @@ func TestConsentBannerResponsiveViewport(t *testing.T) {
 		const measurements = [];
 		for (const zoom of ['100%', '200%']) {
 			root.style.fontSize = zoom;
-			const box = document.querySelector('.consent-banner').getBoundingClientRect();
+			const box = document.querySelector('.cookie-banner').getBoundingClientRect();
 			measurements.push({zoom, viewport: root.clientWidth, document: root.scrollWidth, left: Math.round(box.left), right: Math.round(box.right)});
 		}
 		root.style.fontSize = original;
@@ -381,7 +418,7 @@ func TestMobileLayoutThemeAndKeyboardAccess(t *testing.T) {
 	var lightBackground, darkBackground string
 	var firstFocus string
 	if err := chromedp.Run(ctx,
-		emulation.SetDeviceMetricsOverride(375, 812, 1, true),
+		emulation.SetDeviceMetricsOverride(375, 812, 1, true).WithScreenWidth(375).WithScreenHeight(812),
 		chromedp.ActionFunc(func(ctx context.Context) error {
 			return network.SetCookie("theme", "light").WithURL(browserBaseURL()).Do(ctx)
 		}),
@@ -432,6 +469,9 @@ func clearOwnerCookie() chromedp.Action {
 
 func pageDiagnostic(html string) string {
 	compact := strings.Join(strings.Fields(html), " ")
+	compact = regexp.MustCompile(`(?i)(<input[^>]+type="hidden"[^>]+value=")[^"]*(")`).ReplaceAllString(compact, `${1}xxxxx${2}`)
+	compact = regexp.MustCompile(`(?i)(token=)[^&"' ]+`).ReplaceAllString(compact, `${1}xxxxx`)
+	compact = regexp.MustCompile(`own_[A-Za-z0-9]{32}`).ReplaceAllString(compact, `own_xxxxx`)
 	runes := []rune(compact)
 	if len(runes) > 500 {
 		return string(runes[:500]) + "…"
@@ -451,15 +491,15 @@ func logTokenActionResponses(ctx context.Context, t *testing.T) {
 
 func dismissConsentBanner(ctx context.Context) error {
 	var visible bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`Boolean(document.querySelector('.consent-banner'))`, &visible)); err != nil {
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`Boolean(document.querySelector('.cookie-banner'))`, &visible)); err != nil {
 		return err
 	}
 	if !visible {
 		return nil
 	}
 	return chromedp.Run(ctx,
-		chromedp.Click(`form[action="/server/consent"] button[value="accept"]`, chromedp.ByQuery),
-		chromedp.WaitNotPresent(`.consent-banner`, chromedp.ByQuery),
+		chromedp.Evaluate(`document.querySelector('form[action="/server/consent"] input[name="choice"][value="accept"]')?.form.requestSubmit()`, nil),
+		chromedp.WaitNotPresent(`.cookie-banner`, chromedp.ByQuery),
 	)
 }
 

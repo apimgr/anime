@@ -19,7 +19,18 @@ func contentNegotiationMiddleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if !prefersPlainText(r.Header.Get("Accept")) {
+		accept := r.Header.Get("Accept")
+		if acceptsMediaType(accept, "application/json") ||
+			(!strings.HasPrefix(r.URL.Path, "/api/") && acceptsMediaType(accept, "text/html")) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		plainText := acceptsMediaType(accept, "text/plain")
+		if !plainText {
+			userAgent := strings.ToLower(r.UserAgent())
+			plainText = isHTTPTool(userAgent) || (strings.HasPrefix(r.URL.Path, "/api/") && isDocsTextBrowser(r))
+		}
+		if !plainText {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -32,12 +43,6 @@ func contentNegotiationMiddleware(next http.Handler) http.Handler {
 			}
 		}
 		w.Header().Add("Vary", "Accept")
-		if recorder.status != http.StatusOK {
-			w.WriteHeader(recorder.status)
-			_, _ = w.Write(recorder.body.Bytes())
-			return
-		}
-
 		body := recorder.body.Bytes()
 		contentType := recorder.header.Get("Content-Type")
 		if contentType == "" && len(body) > 0 {
@@ -53,6 +58,15 @@ func contentNegotiationMiddleware(next http.Handler) http.Handler {
 		w.WriteHeader(recorder.status)
 		_, _ = w.Write(body)
 	})
+}
+
+func isHTTPTool(userAgent string) bool {
+	for _, marker := range []string{"curl/", "wget/", "httpie/", "httpie ", "fetch/"} {
+		if strings.Contains(userAgent, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func isFixedDiscoveryRoute(path string) bool {
@@ -82,26 +96,26 @@ func (r *responseRecorder) WriteHeader(status int) {
 func (r *responseRecorder) Write(body []byte) (int, error) { return r.body.Write(body) }
 
 func prefersPlainText(header string) bool {
-	plainQuality, htmlQuality := 0.0, 0.0
+	return acceptsMediaType(header, "text/plain") &&
+		!acceptsMediaType(header, "application/json") &&
+		!acceptsMediaType(header, "text/html")
+}
+
+func acceptsMediaType(header, expected string) bool {
 	for _, part := range strings.Split(header, ",") {
 		mediaType, params, err := mime.ParseMediaType(strings.TrimSpace(part))
-		if err != nil {
+		if err != nil || mediaType != expected {
 			continue
 		}
-		quality := 1.0
 		if value, ok := params["q"]; ok {
-			if _, err := fmt.Sscanf(value, "%f", &quality); err != nil || quality < 0 || quality > 1 {
-				quality = 0
+			var quality float64
+			if _, err := fmt.Sscanf(value, "%f", &quality); err != nil || quality <= 0 || quality > 1 {
+				continue
 			}
 		}
-		switch mediaType {
-		case "text/plain":
-			plainQuality = quality
-		case "text/html":
-			htmlQuality = quality
-		}
+		return true
 	}
-	return plainQuality > 0 && plainQuality >= htmlQuality
+	return false
 }
 
 func jsonAsText(body []byte) []byte {
@@ -110,8 +124,23 @@ func jsonAsText(body []byte) []byte {
 		return bytes.TrimSpace(body)
 	}
 	if envelope, ok := value.(map[string]interface{}); ok {
-		if data, exists := envelope["data"]; exists {
-			value = data
+		if valid, exists := envelope["ok"].(bool); exists && !valid {
+			code, _ := envelope["error"].(string)
+			message, _ := envelope["message"].(string)
+			return []byte(fmt.Sprintf("ERROR: %s: %s\n", code, message))
+		}
+		if valid, exists := envelope["ok"].(bool); exists && valid {
+			message, _ := envelope["message"].(string)
+			if message == "" {
+				message = "Retrieved successfully"
+			}
+			if data, exists := envelope["data"]; exists {
+				value = data
+			}
+			var output strings.Builder
+			fmt.Fprintf(&output, "OK: %s\n", message)
+			appendPlainValue(&output, value, 0, "")
+			return []byte(strings.TrimSpace(output.String()))
 		}
 	}
 	var output strings.Builder

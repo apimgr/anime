@@ -12,6 +12,7 @@
 - Mount project-scoped Go build cache and shared module cache, creating directories first.
 - Keep the fixed Makefile target names and make test run the prescribed gates and basic binary tier.
 - Keep version precedence and build metadata consistent with AI.md.
+- Keep cross-platform release artifacts under the prescribed project-scoped output directory, never the checkout.
 
 ## KEY DECISIONS (pre-answered)
 | Question | Answer | Spec Reference |

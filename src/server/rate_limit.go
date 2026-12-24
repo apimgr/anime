@@ -392,16 +392,40 @@ func (s *Server) memoryRateLimitState(key string, setting config.RateLimitWindow
 
 func (s *Server) checkCache(parent context.Context) string {
 	if s.cacheClient == nil {
+		const key = "healthz:probe"
+		now := time.Now().UnixMilli()
+		s.rateLimitMemoryMu.Lock()
+		if s.rateLimitMemory == nil {
+			s.rateLimitMemory = make(map[string][]int64)
+		}
+		s.rateLimitMemory[key] = []int64{now}
+		valid := len(s.rateLimitMemory[key]) == 1 && s.rateLimitMemory[key][0] == now
+		delete(s.rateLimitMemory, key)
+		s.rateLimitMemoryMu.Unlock()
+		if !valid {
+			return "error"
+		}
 		return "ok"
 	}
 	ctx, cancel := context.WithTimeout(parent, time.Second)
 	defer cancel()
-	if err := s.cacheClient.Ping(ctx).Err(); err != nil {
+	const key = "healthz:probe"
+	const value = "ok"
+	if err := s.cacheClient.Set(ctx, key, value, time.Second).Err(); err != nil {
 		s.cacheDegraded.Store(true)
 		if s.cacheFailureLogged.CompareAndSwap(false, true) {
 			log.Printf("external cache unavailable; rate limits are using the in-process fallback")
 		}
-		return "degraded"
+		return "error"
+	}
+	got, err := s.cacheClient.Get(ctx, key).Result()
+	deleteErr := s.cacheClient.Del(ctx, key).Err()
+	if err != nil || got != value || deleteErr != nil {
+		s.cacheDegraded.Store(true)
+		if s.cacheFailureLogged.CompareAndSwap(false, true) {
+			log.Printf("external cache probe failed; rate limits are using the in-process fallback")
+		}
+		return "error"
 	}
 	s.cacheDegraded.Store(false)
 	s.cacheFailureLogged.Store(false)

@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -176,6 +177,30 @@ func TestRunDueTasks(t *testing.T) {
 	}
 }
 
+func TestRunDueTasksRecordsOverlappingOccurrencesAsSkipped(t *testing.T) {
+	s := New()
+	s.AddTask("slow-task", time.Minute, func() error { return nil })
+	s.mu.Lock()
+	task := s.tasks["slow-task"]
+	task.Running = true
+	task.LastStatus = "running"
+	task.NextRun = time.Now().Add(-2 * time.Minute)
+	s.mu.Unlock()
+
+	s.runDueTasks()
+
+	tasks := s.GetTasks()
+	if len(tasks) != 1 {
+		t.Fatalf("registered task count = %d, want 1", len(tasks))
+	}
+	if !tasks[0].Running || tasks[0].LastStatus != "running" {
+		t.Fatalf("overlap changed active task state: running=%t status=%q", tasks[0].Running, tasks[0].LastStatus)
+	}
+	if !tasks[0].NextRun.After(time.Now()) {
+		t.Fatalf("next occurrence was not advanced past skipped runs: %s", tasks[0].NextRun)
+	}
+}
+
 func TestParseInterval(t *testing.T) {
 	tests := []struct {
 		input string
@@ -195,5 +220,36 @@ func TestParseInterval(t *testing.T) {
 				t.Errorf("ParseInterval(%q) = %v, want %v", tt.input, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestDefaultTaskTimeout(t *testing.T) {
+	for _, test := range []struct {
+		interval time.Duration
+		want     time.Duration
+	}{
+		{30 * time.Second, 15 * time.Second},
+		{10 * time.Minute, 5 * time.Minute},
+		{7 * 24 * time.Hour, time.Hour},
+		{5 * time.Second, 10 * time.Second},
+	} {
+		if got := DefaultTaskTimeout(test.interval); got != test.want {
+			t.Errorf("DefaultTaskTimeout(%s) = %s, want %s", test.interval, got, test.want)
+		}
+	}
+}
+
+func TestRunTaskCancelsContextAtDeadline(t *testing.T) {
+	task := &Task{
+		Name:    "deadline-task",
+		Timeout: 10 * time.Millisecond,
+		ContextFunc: func(ctx context.Context) error {
+			<-ctx.Done()
+			return ctx.Err()
+		},
+	}
+	err := runTask(task)
+	if err == nil || err.Error() != "task exceeded its 10ms deadline" {
+		t.Fatalf("runTask() error = %v", err)
 	}
 }

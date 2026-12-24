@@ -12,6 +12,7 @@
 - Detect and support only the service managers and account models specified by AI.md.
 - Test install, lifecycle, and uninstall behavior in isolated OS environments.
 - Preserve graceful shutdown and supervised update restart semantics.
+- Keep installation, upgrade, rollback, and removal behavior explicit for each supported service manager.
 
 ## KEY DECISIONS (pre-answered)
 | Question | Answer | Spec Reference |

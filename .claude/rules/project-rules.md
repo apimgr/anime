@@ -12,6 +12,7 @@
 - Keep source under `src/`, tests under `tests/`, and documentation under `docs/`.
 - Resolve project variables from IDEA.md before remote or path fallbacks.
 - Use OS-specific config, data, cache, log, and runtime paths as specified.
+- Keep the required root files and directory names aligned with PART 3; runtime and generated artifacts stay outside the checkout.
 
 ## KEY DECISIONS (pre-answered)
 | Question | Answer | Spec Reference |

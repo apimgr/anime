@@ -51,8 +51,8 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
       - name: Run tests with coverage
         run: |
-          mkdir -p "${TMPDIR:-/tmp}/${PROJECT_ORG}"
-          COVDIR=$(mktemp -d "${TMPDIR:-/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}-XXXXXX")
+          mkdir -p "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs"
+          COVDIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs/${INTERNAL_NAME}-XXXXXX")
           echo "COVDIR=$COVDIR" >> "$GITHUB_ENV"
           mkdir -p "$COVDIR/data"
           TMPDIR="$COVDIR" go test -buildvcs=false -v -cover ./... -args -test.gocoverdir="$COVDIR/data"
@@ -75,7 +75,7 @@ jobs:
           retention-days: 30
       - name: Remove coverage data
         if: always()
-        run: rm -rf "$COVDIR"
+        run: rm -r -- "$COVDIR"
 
   build:
     needs: [lint, test]
@@ -194,20 +194,32 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
       - name: Set build info
+        env:
+          SITE_FALLBACK: ${{ vars.OFFICIAL_SITE }}
         run: |
           echo "VERSION=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
           echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
           BUILD_EPOCH=$(date -u +%s)
           echo "BUILD_EPOCH=${BUILD_EPOCH}" >> "$GITHUB_ENV"
           echo "BUILD_DATE=$(date -u -d "@${BUILD_EPOCH}" +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+          SITE_URL="$SITE_FALLBACK"
+          if [ -f site.txt ]; then SITE_URL="$(head -n 1 site.txt)"; fi
+          case "$SITE_URL" in *$'\n'*|*$'\r'*) echo "OFFICIAL_SITE must be one line" >&2; exit 1 ;; esac
+          case "$SITE_URL" in ''|http://*|https://*) ;; *) echo "OFFICIAL_SITE must be an http(s) URL" >&2; exit 1 ;; esac
+          if [ -n "$SITE_URL" ]; then
+            if printf '%s' "$SITE_URL" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "OFFICIAL_SITE has characters outside a URL" >&2; exit 1; fi
+            SITE_AUTHORITY=${SITE_URL#http://}; SITE_AUTHORITY=${SITE_AUTHORITY#https://}; SITE_AUTHORITY=${SITE_AUTHORITY%%[/?#]*}
+            if [ -z "$SITE_AUTHORITY" ]; then echo "OFFICIAL_SITE must include a host" >&2; exit 1; fi
+          fi
+          printf 'OFFICIAL_SITE=%s\n' "$SITE_URL" >> "$GITHUB_ENV"
       - name: Build linux/amd64 binary
         env:
           GOOS: linux
           GOARCH: amd64
         run: |
-          LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${{ vars.OFFICIAL_SITE }}'"
+          LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${{ env.OFFICIAL_SITE }}'"
           go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o anime-linux-amd64 ./src
-          CLI_LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}'"
+          CLI_LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${{ env.OFFICIAL_SITE }}'"
           go build -buildvcs=false -trimpath -ldflags "${CLI_LDFLAGS}" -o anime-cli-linux-amd64 ./src/client
       - name: Upload CI binaries
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1

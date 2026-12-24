@@ -32,7 +32,18 @@
     {{if .TwitterCreator}}<meta name="twitter:creator" content="{{.TwitterCreator}}">{{end}}
     {{end}}
     <script type="application/ld+json">{{jsonLD .StructuredData}}</script>
-    <link rel="stylesheet" href="{{asset "/static/css/main.css"}}">
+    <link rel="stylesheet" href="{{asset "/static/css/common.css"}}">
+    <link rel="stylesheet" href="{{.RuntimeCSSURL}}">
+    <link rel="stylesheet" href="{{asset "/static/css/components.css"}}">
+    <link rel="stylesheet" href="{{asset "/static/css/public.css"}}">
+    {{if and (eq .ContentTemplate "swagger-content") (not .TextBrowser)}}
+    <link rel="stylesheet" href="{{asset "/static/vendor/swagger-ui/swagger-ui.css"}}">
+    <link rel="stylesheet" href="{{.SwaggerThemeCSSURL}}">
+    {{end}}
+    {{if and (eq .ContentTemplate "graphql-content") (not .TextBrowser)}}
+    <link rel="stylesheet" href="{{asset "/static/vendor/graphiql/graphiql.min.css"}}">
+    <link rel="stylesheet" href="{{.GraphQLThemeCSSURL}}">
+    {{end}}
     <link rel="icon" type="image/png" sizes="16x16" href="{{if .Favicon}}{{.Favicon}}{{else}}{{asset "/static/icons/favicon-16.png"}}{{end}}">
     <link rel="icon" type="image/png" sizes="32x32" href="{{asset "/static/icons/favicon-32.png"}}">
     <link rel="icon" type="image/png" sizes="48x48" href="{{asset "/static/icons/favicon-48.png"}}">
@@ -41,32 +52,67 @@
 </head>
 <body>
     <a class="skip-link" href="#main-content">{{t .Lang "a11y.skip_to_content"}}</a>
-    <a class="skip-link" href="#main-nav">{{t .Lang "a11y.skip_to_navigation"}}</a>
-    <input class="nav-checkbox" id="nav-toggle" type="checkbox">
-    <!-- Main Header -->
-    <header id="main-header" class="site-header">
-            <a class="site-brand" href="/">{{if .BrandingLogo}}<img src="{{.BrandingLogo}}" alt="{{.BrandingTitle}}">{{else}}{{.BrandingTitle}}{{end}}</a>
-            <nav id="main-nav" class="nav-links" aria-label="{{t .Lang "nav.main_navigation"}}">
-                <a href="/" {{if eq .Page "home"}}class="active" aria-current="page"{{end}}>{{t .Lang "nav.home"}}</a>
-                <a href="/quotes" {{if eq .Page "quotes"}}class="active" aria-current="page"{{end}}>{{t .Lang "nav.all_quotes"}}</a>
-            </nav>
-            <label class="nav-toggle" for="nav-toggle" aria-label="{{t .Lang "nav.toggle_navigation"}}" aria-controls="nav-panel">☰</label>
-            <div class="site-header-actions">
-                <a class="site-header-link" href="/server/preferences" aria-label="{{t .Lang "nav.preferences"}}" title="{{t .Lang "nav.preferences"}}"><span aria-hidden="true">⚙</span></a>
-                <form method="post" action="/server/preferences" class="theme-toggle-form">
-                    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-                    <input type="hidden" name="theme" value="{{.NextTheme}}">
-                    <input type="hidden" name="redirect" value="{{.CurrentPath}}">
-                    <button class="theme-button" type="submit" aria-label="{{tf .Lang "theme.switch" "mode" (t .Lang (printf "theme.%s" .Theme))}}" title="{{t .Lang "theme.switch_title"}}">
-                        <span class="theme-icon" aria-hidden="true">{{if eq .Theme "dark"}}☾{{else if eq .Theme "light"}}☀{{else}}◐{{end}}</span>
-                    </button>
-                </form>
+    <a class="skip-link" href="#navigation">{{t .Lang "a11y.skip_to_navigation"}}</a>
+    {{range .SiteAnnouncements}}
+    <div class="site-banner site-banner-{{.Type}}" role="{{if or (eq .Type "warning") (eq .Type "error")}}alert{{else}}status{{end}}" data-announcement-id="{{.ID}}">
+        <span class="site-banner-icon" aria-hidden="true">{{.Icon}}</span>
+        <span class="site-banner-text">{{if .Title}}<strong>{{.Title}}: </strong>{{end}}{{.Message}}</span>
+        {{if and .Dismissible $.CanDismissAnnouncements}}
+        <form method="post" action="/server/announcements/dismiss" class="site-banner-dismiss">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <input type="hidden" name="id" value="{{.ID}}">
+            <input type="hidden" name="return_to" value="{{$.CurrentPath}}">
+            <button type="submit" class="site-banner-close" aria-label="{{t $.Lang "a11y.dismiss_announcement"}}">&times;</button>
+        </form>
+        {{end}}
+    </div>
+    {{end}}
+    <div class="banner-dock" id="banner-dock" data-update-available="{{t .Lang "update.available"}}" data-update-now="{{t .Lang "update.now"}}" data-update-later="{{t .Lang "update.later"}}">
+        {{if and .ShowConsentBanner (ne .Page "preferences")}}
+        <div id="cookie-consent" class="cookie-banner" data-sold="{{.DataSold}}">
+            <div class="cookie-banner-content">
+                <span class="cookie-message">{{.ConsentMessage}} <a class="policy-link" href="{{.ConsentPolicyURL}}">{{.ConsentPolicyText}}</a>{{if .ConsentShowPreferences}} · <a class="policy-link" href="/server/preferences">{{.ConsentPreferencesText}}</a>{{end}}</span>
+                <div class="cookie-buttons">
+                    <form method="post" action="/server/consent">
+                        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+                        <input type="hidden" name="choice" value="decline">
+                        <button class="btn btn-secondary btn-sm" type="submit">{{.ConsentDecline}}</button>
+                    </form>
+                    <form method="post" action="/server/consent">
+                        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+                        <input type="hidden" name="choice" value="accept">
+                        <button class="btn btn-primary btn-sm" type="submit">{{.ConsentAccept}}</button>
+                    </form>
+                </div>
             </div>
+        </div>
+        {{end}}
+    </div>
+    <input class="nav-checkbox" id="nav-toggle" type="checkbox" aria-label="{{t .Lang "nav.toggle_navigation"}}">
+    <header class="site-header">
+        <a class="site-brand" href="/">{{if .BrandingLogo}}<img src="{{.BrandingLogo}}" alt="{{.BrandingTitle}}">{{else}}{{.BrandingTitle}}{{end}}</a>
+        <nav id="navigation" class="nav-links" aria-label="{{t .Lang "nav.main_navigation"}}">
+            <a class="nav-link" href="/" {{if eq .Page "home"}}aria-current="page"{{end}}>{{t .Lang "nav.home"}}</a>
+            <a class="nav-link" href="/quotes" {{if eq .Page "quotes"}}aria-current="page"{{end}}>{{t .Lang "nav.all_quotes"}}</a>
+        </nav>
+        <label class="nav-toggle" for="nav-toggle">☰</label>
+        <div class="site-header-actions">
+            <a class="site-header-link" href="/server/preferences" aria-label="{{t .Lang "nav.preferences"}}" title="{{t .Lang "nav.preferences"}}"><span aria-hidden="true">⚙</span></a>
+            {{if ne .Page "preferences"}}
+            <form method="post" action="/server/preferences" class="theme-toggle-form">
+                <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+                <input type="hidden" name="theme" value="{{.NextTheme}}">
+                <button class="theme-button" type="submit" aria-label="{{tf .Lang "theme.switch" "mode" (t .Lang (printf "theme.%s" .Theme))}}" title="{{t .Lang "theme.switch_title"}}">
+                    <span class="theme-icon" aria-hidden="true">{{if eq .Theme "dark"}}☾{{else if eq .Theme "light"}}☀{{else}}◐{{end}}</span>
+                </button>
+            </form>
+            {{end}}
+        </div>
         {{if .OperatorHeader}}<div class="branding-header-content">{{.OperatorHeader}}</div>{{end}}
     </header>
 
     <!-- Main Content -->
-    <main id="main-content" {{if eq .Page "home"}}class="site-main page-home"{{end}}>
+    <main id="main-content" class="site-main page-{{.Page}}">
         {{if eq .ContentTemplate "home-content"}}{{template "home-content" .}}{{end}}
         {{if eq .ContentTemplate "info-content"}}{{template "info-content" .}}{{end}}
         {{if eq .ContentTemplate "mcp-content"}}{{template "mcp-content" .}}{{end}}
@@ -85,54 +131,34 @@
         {{if eq .ContentTemplate "error-content"}}{{template "error-content" .}}{{end}}
     </main>
 
-    <nav class="nav-panel" id="nav-panel" aria-label="{{t .Lang "nav.main_navigation"}}">
-        <label class="nav-close" for="nav-toggle" aria-label="{{t .Lang "nav.close_navigation"}}">×</label>
-        <a href="/" {{if eq .Page "home"}}class="active" aria-current="page"{{end}}>{{t .Lang "nav.home"}}</a>
-        <a href="/quotes" {{if eq .Page "quotes"}}class="active" aria-current="page"{{end}}>{{t .Lang "nav.all_quotes"}}</a>
-    </nav>
-    <label class="nav-overlay" for="nav-toggle" aria-label="{{t .Lang "nav.toggle_navigation"}}"></label>
-
-    {{if .OperatorFooter}}<div class="branding-footer-content">{{.OperatorFooter}}</div>{{else if not .FooterContentConfigured}}<div class="branding-footer-content"><p><a href="https://github.com/apimgr/anime">{{t .Lang "common.made_with"}}</a> ❤️ · {{.Version}}</p></div>{{end}}
-
-    <!-- Main Footer -->
-    <footer id="main-footer">
-        <div class="footer-container">
-            <button id="install-app" class="btn btn-secondary" type="button" hidden>{{t .Lang "pwa.install_app"}}</button>
-            <nav aria-label="{{t .Lang "footer.navigation"}}">
-                <a href="/server/about">{{t .Lang "footer.about"}}</a>
-                <a href="/server/help">{{t .Lang "footer.help"}}</a>
-                <a href="/server/healthz">{{t .Lang "footer.health"}}</a>
-                <a href="/server/docs/swagger">{{t .Lang "footer.api_docs"}}</a>
-                <a href="/server/docs/graphql">{{t .Lang "footer.graphql"}}</a>
-                <a href="/server/preferences">{{t .Lang "nav.preferences"}}</a>
-                <a href="/server/preferences#language" lang="{{.Lang}}">{{.LanguageName}}</a>
-                <a href="/server/privacy">{{t .Lang "footer.privacy"}}</a>
-                <a href="/server/terms">{{t .Lang "footer.terms"}}</a>
-                <a href="/server/security">{{t .Lang "footer.security"}}</a>
-                <a href="https://github.com/apimgr/anime">{{t .Lang "footer.source_code"}}</a>
-            </nav>
-            <p>{{tf .Lang "footer.copyright" "app_name" .BrandingTitle "version" .Version}}</p>
-            <p><a href="/server/healthz">{{tf .Lang "footer.last_update" "build_date" .BuildDate}}</a></p>
-        </div>
+    <footer class="site-footer" aria-label="{{t .Lang "footer.navigation"}}">
+        {{if .OperatorFooter}}<div class="branding-footer-content">{{.OperatorFooter}}</div>{{end}}
+        {{if and .TorEnabled .TorRunning .OnionAddress}}
+        <p class="footer-onion"><a href="/server/help#tor-access" aria-label="{{t .Lang "info.health.check.tor"}}">🧅</a> <code class="onion-address">{{.OnionAddress}}</code> <button type="button" class="copy-btn" data-js-copy data-copy="{{.OnionAddress}}" aria-live="polite" aria-label="{{t .Lang "a11y.copy_onion_address"}}">📋</button></p>
+        {{end}}
+        {{if and .I2PEnabled .I2PRunning .I2PAddress .I2PExpose}}
+        <p class="footer-i2p"><a href="/server/help#i2p-access" aria-label="{{t .Lang "info.health.check.i2p"}}">🔗</a> <code class="i2p-address">{{.I2PAddress}}</code> <button type="button" class="copy-btn" data-js-copy data-copy="{{.I2PAddress}}" aria-live="polite" aria-label="{{t .Lang "a11y.copy_i2p_address"}}">📋</button></p>
+        {{end}}
+        <p>
+            <a href="/server/about">{{t .Lang "footer.about"}}</a> <span>•</span>
+            <a href="/server/privacy">{{t .Lang "footer.privacy"}}</a> <span>•</span>
+            <a href="/server/terms">{{t .Lang "footer.terms"}}</a> <span>•</span>
+            <a href="/server/help">{{t .Lang "footer.help"}}</a> <span>•</span>
+            <a href="/server/docs/swagger">{{t .Lang "footer.api_docs"}}</a> <span>•</span>
+            <a href="/server/preferences">{{t .Lang "nav.preferences"}}</a> <span>•</span>
+            <a href="/server/preferences#language" lang="{{.Lang}}">{{.LanguageName}}</a>
+        </p>
+        <p><a href="https://github.com/apimgr/anime">{{t .Lang "footer.made_with"}}</a> ❤️ <span>•</span> <span>{{.Version}}</span></p>
+        <p><a href="/server/healthz">{{tf .Lang "footer.last_update" "build_date" .BuildDate}}</a></p>
     </footer>
+    <nav class="nav-panel" id="nav-panel" aria-label="{{t .Lang "nav.main_navigation"}}">
+        <label class="nav-close" for="nav-toggle">×</label>
+        <a class="nav-link" href="/" {{if eq .Page "home"}}aria-current="page"{{end}}>{{t .Lang "nav.home"}}</a>
+        <a class="nav-link" href="/quotes" {{if eq .Page "quotes"}}aria-current="page"{{end}}>{{t .Lang "nav.all_quotes"}}</a>
+    </nav>
+    <label class="nav-overlay" for="nav-toggle"></label>
 
-    {{if .ShowConsentBanner}}
-    <aside class="consent-banner consent-banner-{{.ConsentPosition}}" aria-label="{{t .Lang "consent.banner_label"}}">
-        <p>{{.ConsentMessage}} <a href="{{.ConsentPolicyURL}}">{{.ConsentPolicyText}}</a>{{if .ConsentShowPreferences}} · <a href="/server/preferences">{{.ConsentPreferencesText}}</a>{{end}}</p>
-        <form method="post" action="/server/consent">
-            <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-            <input type="hidden" name="redirect" value="{{.CurrentPath}}">
-            <button class="consent-decline" type="submit" name="choice" value="decline">{{.ConsentDecline}}</button>
-            <button class="consent-accept" type="submit" name="choice" value="accept">{{.ConsentAccept}}</button>
-        </form>
-    </aside>
-    {{end}}
-
-    <!-- Toast Container -->
-    <div id="toast-container"></div>
-
-    <!-- Modal Container -->
-    <div id="modal-container"></div>
+    <div id="toast-container" class="toast-container" role="region" aria-label="{{t .Lang "a11y.notifications"}}" aria-live="polite" data-toast-duration="{{.ToastDuration}}" data-toast-warning-duration="{{.ToastWarningDuration}}"></div>
 
     <!-- Main JavaScript -->
     <script src="{{asset "/static/js/main.js"}}" defer></script>

@@ -633,14 +633,26 @@ func TestMainUpdateAndSchedulerHelpers(t *testing.T) {
 	}
 	instance := scheduler.New()
 	instance.AddTask("test", time.Minute, func() error { return nil })
+	instance.AddTask("health_probe", 30*time.Second, func() error { return nil })
 	disabled := false
-	settings := config.SchedulerConfig{Timezone: "UTC", CatchUpWindow: "2h", Tasks: map[string]config.SchedulerTaskConfig{"test": {Schedule: "@every 2m", Enabled: &disabled, RetryOnFail: true, RetryDelay: "3s"}}}
+	settings := config.SchedulerConfig{Timezone: "UTC", CatchUpWindow: "2h", Tasks: map[string]config.SchedulerTaskConfig{
+		"test":         {Schedule: "@every 2m", Enabled: &disabled, RetryOnFail: true, RetryDelay: "3s"},
+		"health_probe": {Schedule: "@every 5m", Enabled: &disabled},
+	}}
 	if err := applySchedulerSettings(instance, settings); err != nil {
 		t.Fatal(err)
 	}
 	tasks := instance.GetTasks()
-	if len(tasks) != 1 || tasks[0].Enabled || tasks[0].Schedule != "@every 2m" {
-		t.Fatalf("applied scheduler tasks = %#v", tasks)
+	if len(tasks) != 2 {
+		t.Fatalf("applied scheduler task count = %#v", tasks)
+	}
+	for _, task := range tasks {
+		if task.Name == "test" && (task.Enabled || task.Schedule != "@every 2m") {
+			t.Fatalf("applied test scheduler task = %#v", task)
+		}
+		if task.Name == "health_probe" && (!task.Enabled || task.Schedule != "@every 30s") {
+			t.Fatalf("health probe was disabled or rescheduled: %#v", task)
+		}
 	}
 	if restartRequiredChanges(config.DefaultConfig(), nil) != nil {
 		t.Fatal("nil candidate should not require restart")

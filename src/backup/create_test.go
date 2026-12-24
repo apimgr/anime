@@ -1,14 +1,26 @@
 package backup
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/apimgr/anime/src/config"
 	"github.com/apimgr/anime/src/database"
 )
+
+func TestCreateContextHonorsCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := CreateContext(ctx, CreateOptions{OutputPath: filepath.Join(t.TempDir(), "backup.tar.gz")})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("CreateContext() error = %v, want context.Canceled", err)
+	}
+}
 
 func TestCreateIncrementalAndFindNewestFull(t *testing.T) {
 	root := t.TempDir()
@@ -95,6 +107,120 @@ func TestCreateIncludesServerDropins(t *testing.T) {
 	}
 	if manifest.Files["config/server.d/10-runtime.yml"] == "" {
 		t.Fatalf("server.d drop-in missing from backup manifest: %+v", manifest.Contents)
+	}
+}
+
+func TestCreateOpensOnlySelectedConfigAndDataFiles(t *testing.T) {
+	root := t.TempDir()
+	configDir := filepath.Join(root, "config")
+	dataDir := filepath.Join(root, "data")
+	if err := os.MkdirAll(configDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dataDir, "db"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), []byte("server: {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "db", "seed.bin"), []byte("seed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "missing-target"), filepath.Join(configDir, ".service-account-created")); err != nil {
+		t.Fatal(err)
+	}
+	withoutData, err := Create(CreateOptions{ConfigDir: configDir, DataDir: dataDir, OutputPath: filepath.Join(root, "without-data.tar.gz")})
+	if err != nil {
+		t.Fatalf("unselected config path affected backup: %v", err)
+	}
+	if _, included := withoutData.Files["data/db/seed.bin"]; included {
+		t.Fatal("data file was included without --include-data")
+	}
+	withData, err := Create(CreateOptions{ConfigDir: configDir, DataDir: dataDir, OutputPath: filepath.Join(root, "with-data.tar.gz"), IncludeData: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, included := withData.Files["data/db/seed.bin"]; !included {
+		t.Fatal("selected data file was not included with --include-data")
+	}
+}
+
+func TestCreateUsesStartupCacheTemporaryDirectory(t *testing.T) {
+	root := t.TempDir()
+	configDir := filepath.Join(root, "config")
+	dataDir := filepath.Join(root, "data")
+	cacheDir := filepath.Join(root, "cache")
+	if err := os.MkdirAll(configDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), []byte("server: {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	options := CreateOptions{ConfigDir: configDir, DataDir: dataDir, CacheDir: cacheDir, OutputPath: filepath.Join(root, "backup.tar.gz")}
+	if _, err := Create(options); err == nil || !strings.Contains(err.Error(), filepath.Join(cacheDir, "tmp")) {
+		t.Fatalf("missing startup cache tmp directory error = %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(cacheDir, "tmp"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Create(options); err != nil {
+		t.Fatalf("Create() with startup cache tmp directory: %v", err)
+	}
+	entries, err := os.ReadDir(filepath.Join(cacheDir, "tmp"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("backup staging artifacts remain in cache tmp: %v", entries)
+	}
+}
+
+func TestCreateIncludesReferencedConnectionTLSFiles(t *testing.T) {
+	root := t.TempDir()
+	configDir := filepath.Join(root, "config")
+	dataDir := filepath.Join(root, "data")
+	sslDir := filepath.Join(configDir, "ssl")
+	if err := os.MkdirAll(sslDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	configText := "cache:\n  tls_ca: cache-ca.pem\n  tls_cert: cache-client.pem\n  tls_key: cache-key.pem\nlog:\n  syslog:\n    tls_ca_file: syslog-ca.pem\n    tls_client_cert_file: syslog-client.pem\n    tls_client_key_file: syslog-key.pem\n"
+	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), []byte(configText), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"cache-ca.pem", "cache-client.pem", "cache-key.pem", "syslog-ca.pem", "syslog-client.pem", "syslog-key.pem"} {
+		if err := os.WriteFile(filepath.Join(sslDir, name), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archivePath := filepath.Join(root, "backup.tar.gz")
+	manifest, err := Create(CreateOptions{ConfigDir: configDir, DataDir: dataDir, OutputPath: archivePath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"cache-ca.pem", "cache-client.pem", "cache-key.pem", "syslog-ca.pem", "syslog-client.pem", "syslog-key.pem"} {
+		archiveName := "config/ssl/" + name
+		if _, ok := manifest.Files[archiveName]; !ok {
+			t.Errorf("manifest does not include %q", archiveName)
+		}
+	}
+	restoredConfig := filepath.Join(root, "restored-config")
+	if err := Restore(archivePath, restoredConfig, filepath.Join(root, "restored-data"), RestoreLimits{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"cache-ca.pem", "cache-client.pem", "cache-key.pem", "syslog-ca.pem", "syslog-client.pem", "syslog-key.pem"} {
+		if _, err := os.Stat(filepath.Join(restoredConfig, "ssl", name)); err != nil {
+			t.Errorf("restored TLS file %q: %v", name, err)
+		}
+	}
+	keyInfo, err := os.Stat(filepath.Join(restoredConfig, "ssl", "syslog-key.pem"))
+	if err != nil || keyInfo.Mode().Perm() != 0600 {
+		t.Fatalf("restored syslog key mode = %v, %v; want 0600", keyInfo, err)
 	}
 }
 

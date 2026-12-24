@@ -34,10 +34,12 @@ type Config struct {
 	BuildEpoch       string            `yaml:"-"`
 	OfficialSite     string            `yaml:"-"`
 	GeneratedSecrets []string          `yaml:"-"`
+	DegradedReasons  []string          `yaml:"-"`
 	CLI              CLIConfig         `yaml:"cli"`
 	Data             DataConfig        `yaml:"data"`
 	Server           ServerSettings    `yaml:"server"`
 	WebUI            WebUIConfig       `yaml:"web-ui"`
+	Notify           NotifyConfig      `yaml:"notify"`
 	WebRobots        WebRobotsConfig   `yaml:"web-robots"`
 	WebSecurity      WebSecurityConfig `yaml:"web-security"`
 	WebLLMS          WebLLMSConfig     `yaml:"web-llms"`
@@ -61,9 +63,7 @@ type DataConfig struct {
 	Trivy       TrivyDataConfig `yaml:"trivy"`
 }
 type CVEDataConfig struct {
-	Source      string `yaml:"source"`
-	FilterByCPE bool   `yaml:"filter_by_cpe"`
-	APIKey      string `yaml:"api_key"`
+	Source string `yaml:"source"`
 }
 type TrivyDataConfig struct {
 	Enabled bool   `yaml:"enabled"`
@@ -417,7 +417,6 @@ type ServerNotificationsConfig struct {
 type DiskLowConfig struct {
 	Enabled          Boolean `yaml:"enabled"`
 	ThresholdPercent int     `yaml:"threshold_percent"`
-	CheckInterval    string  `yaml:"check_interval"`
 	Repeat           string  `yaml:"repeat"`
 }
 
@@ -500,21 +499,34 @@ type SchedulerTaskConfig struct {
 	Enabled     *bool  `yaml:"enabled"`
 	RetryOnFail bool   `yaml:"retry_on_fail"`
 	RetryDelay  string `yaml:"retry_delay"`
+	Timeout     string `yaml:"timeout"`
 }
 
 type MaintenanceConfig struct {
-	Cleanup MaintenanceCleanupConfig `yaml:"cleanup"`
+	SelfHealing MaintenanceSelfHealingConfig `yaml:"self_healing"`
+	Cleanup     MaintenanceCleanupConfig     `yaml:"cleanup"`
+	Notify      MaintenanceNotifyConfig      `yaml:"notify"`
+}
+type MaintenanceSelfHealingConfig struct {
+	RetryInterval string `yaml:"retry_interval"`
+	MaxAttempts   int    `yaml:"max_attempts"`
 }
 type MaintenanceCleanupConfig struct {
-	DiskThreshold int `yaml:"disk_threshold"`
+	DiskThreshold    int `yaml:"disk_threshold"`
+	LogRetentionDays int `yaml:"log_retention_days"`
+}
+type MaintenanceNotifyConfig struct {
+	OnEnter bool `yaml:"on_enter"`
+	OnExit  bool `yaml:"on_exit"`
 }
 
 // GeoIPConfig contains operator-controlled GeoIP risk signal settings.
 type GeoIPConfig struct {
-	Enabled        Boolean             `yaml:"enabled"`
-	DenyCountries  []string            `yaml:"deny_countries"`
-	AllowCountries []string            `yaml:"allow_countries"`
-	Presets        map[string][]string `yaml:"presets"`
+	DenyCountries   []string            `yaml:"deny_countries"`
+	AllowCountries  []string            `yaml:"allow_countries"`
+	UnknownBehavior string              `yaml:"unknown_behavior"`
+	TorBehavior     string              `yaml:"tor_behavior"`
+	Presets         map[string][]string `yaml:"presets"`
 }
 
 // MetricsConfig contains metrics settings.
@@ -642,6 +654,7 @@ type ServerLetsEncryptConfig struct {
 // WebUIConfig contains web UI settings
 type WebUIConfig struct {
 	Theme         string              `yaml:"theme"`
+	Accent        string              `yaml:"accent"`
 	Logo          string              `yaml:"logo"`
 	Favicon       string              `yaml:"favicon"`
 	Notifications NotificationsConfig `yaml:"notifications"`
@@ -649,8 +662,28 @@ type WebUIConfig struct {
 
 // NotificationsConfig contains notification settings
 type NotificationsConfig struct {
-	Enabled       Boolean  `yaml:"enabled"`
-	Announcements []string `yaml:"announcements"`
+	Enabled       Boolean              `yaml:"enabled"`
+	Announcements []AnnouncementConfig `yaml:"announcements"`
+}
+
+type AnnouncementConfig struct {
+	ID          string  `yaml:"id"`
+	Type        string  `yaml:"type"`
+	Title       string  `yaml:"title"`
+	Message     string  `yaml:"message"`
+	Start       string  `yaml:"start"`
+	End         string  `yaml:"end"`
+	Dismissible Boolean `yaml:"dismissible"`
+}
+
+type NotifyConfig struct {
+	WebUI NotifyWebUIConfig `yaml:"webui"`
+}
+
+type NotifyWebUIConfig struct {
+	Position        string `yaml:"position"`
+	Duration        int    `yaml:"duration"`
+	WarningDuration int    `yaml:"warning_duration"`
 }
 
 // WebRobotsConfig contains robots.txt settings
@@ -661,7 +694,6 @@ type WebRobotsConfig struct {
 
 // WebLLMSConfig controls AI discovery output.
 type WebLLMSConfig struct {
-	Enabled          bool     `yaml:"enabled"`
 	IncludeEndpoints bool     `yaml:"include_endpoints"`
 	IncludeSchemas   bool     `yaml:"include_schemas"`
 	CustomSections   []string `yaml:"custom_sections"`
@@ -674,6 +706,7 @@ type WebSecurityConfig struct {
 	ReportURL     string   `yaml:"report_url"`
 	Contact       string   `yaml:"contact"`
 	Policy        string   `yaml:"policy"`
+	Expires       string   `yaml:"expires"`
 	Keyservers    []string `yaml:"keyservers"`
 	PublishPGPKey Boolean  `yaml:"publish_pgp_key"`
 }
@@ -690,7 +723,7 @@ func DefaultConfig() *Config {
 	i2pDefaults.Enabled = paths.IsRunningInContainer()
 	return &Config{
 		CLI:  CLIConfig{BinaryDownload: CLIBinaryDownloadConfig{Dir: "{data_dir}/cli", RequireAuth: false}},
-		Data: DataConfig{SecurityDir: "{data_dir}/security", CVE: CVEDataConfig{Source: "https://services.nvd.nist.gov/rest/json/cves/2.0", FilterByCPE: false}, Trivy: TrivyDataConfig{Enabled: false, Source: "ghcr.io/aquasecurity/trivy-db:2"}},
+		Data: DataConfig{SecurityDir: "{data_dir}/security", CVE: CVEDataConfig{Source: "https://nvd.nist.gov/feeds/json/cve/2.0"}, Trivy: TrivyDataConfig{Enabled: false, Source: "ghcr.io/aquasecurity/trivy-db:2"}},
 		Server: ServerSettings{
 			Port:           "",
 			FQDN:           "",
@@ -699,7 +732,7 @@ func DefaultConfig() *Config {
 			PIDFile:        true,
 			TrustedProxies: TrustedProxiesConfig{Additional: []string{}, ClientIPHeader: "auto"},
 			Mode:           "production",
-			Maintenance:    MaintenanceConfig{Cleanup: MaintenanceCleanupConfig{DiskThreshold: 90}},
+			Maintenance:    MaintenanceConfig{SelfHealing: MaintenanceSelfHealingConfig{RetryInterval: "30s"}, Cleanup: MaintenanceCleanupConfig{DiskThreshold: 90, LogRetentionDays: 7}, Notify: MaintenanceNotifyConfig{OnEnter: true, OnExit: true}},
 			I18n:           I18nConfig{DefaultLanguage: "en", AvailableLanguages: i18n.Languages()},
 			Branding: BrandingConfig{
 				Title:       "anime",
@@ -739,7 +772,7 @@ func DefaultConfig() *Config {
 				},
 			},
 			Cache:         CacheConfig{Type: "memory", Host: "localhost", Port: 6379, TLSSkipVerify: true, PoolSize: 10, MinIdle: 2, Timeout: "5s", Prefix: "anime:", TTL: "1h"},
-			Notifications: ServerNotificationsConfig{Email: EmailConfig{SMTP: EmailSMTPConfig{Port: 587, TLS: "auto"}, Events: map[string]bool{"startup": false, "shutdown": false, "backup_complete": false, "backup_failed": true, "ssl_expiring": true, "ssl_renewed": false, "ssl_renewal_failed": true, "security_alert": true, "database_error": true, "scheduler_error": true, "update_available": false, "update_installed": true, "update_failed": true, "update_staged": true}}, DiskLow: DiskLowConfig{Enabled: true, ThresholdPercent: 85, CheckInterval: "5m", Repeat: "24h"}},
+			Notifications: ServerNotificationsConfig{Email: EmailConfig{SMTP: EmailSMTPConfig{Port: 587, TLS: "auto"}, Events: map[string]bool{"startup": false, "shutdown": false, "backup_complete": false, "backup_failed": true, "ssl_expiring": true, "ssl_renewed": false, "ssl_renewal_failed": true, "security_alert": true, "database_error": true, "scheduler_error": true, "update_available": false, "update_installed": true, "update_failed": true, "update_staged": true}}, DiskLow: DiskLowConfig{Enabled: true, ThresholdPercent: 85, Repeat: "24h"}},
 			Update:        UpdateConfig{Branch: "stable"},
 			Schedule: ScheduleConfig{
 				Enabled:       true,
@@ -756,7 +789,7 @@ func DefaultConfig() *Config {
 				DurationBuckets: []float64{0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10},
 				SizeBuckets:     []float64{100, 1000, 10000, 100000, 1000000, 10000000},
 			},
-			GeoIP:     GeoIPConfig{Enabled: true, DenyCountries: []string{}, AllowCountries: []string{}, Presets: map[string][]string{}},
+			GeoIP:     GeoIPConfig{DenyCountries: []string{}, AllowCountries: []string{}, UnknownBehavior: "allow", TorBehavior: "allow", Presets: map[string][]string{}},
 			Scheduler: SchedulerConfig{Timezone: "America/New_York", CatchUpWindow: "1h", Tasks: defaultSchedulerTasks()},
 			Backup:    BackupConfig{Retention: BackupRetentionConfig{MaxBackups: 1, MaxTotalSize: "10%"}},
 			Restore:   RestoreConfig{MaxArchiveSize: "1G", MaxExpandedSize: "4G", MaxFiles: 10000, MaxFileSize: "512M", MaxRatio: 100},
@@ -785,9 +818,10 @@ func DefaultConfig() *Config {
 			Favicon: "",
 			Notifications: NotificationsConfig{
 				Enabled:       true,
-				Announcements: []string{},
+				Announcements: []AnnouncementConfig{},
 			},
 		},
+		Notify: NotifyConfig{WebUI: NotifyWebUIConfig{Position: "top-right", Duration: 3, WarningDuration: 5}},
 		WebRobots: WebRobotsConfig{
 			Allow: []string{"/", "/api"},
 			Deny:  []string{"/debug"},
@@ -798,10 +832,11 @@ func DefaultConfig() *Config {
 			ReportURL:     "https://github.com/apimgr/anime/security/advisories/new",
 			Contact:       "",
 			Policy:        "",
+			Expires:       "{1year}",
 			Keyservers:    []string{},
 			PublishPGPKey: false,
 		},
-		WebLLMS: WebLLMSConfig{Enabled: true, IncludeEndpoints: true},
+		WebLLMS: WebLLMSConfig{IncludeEndpoints: true},
 	}
 }
 
@@ -824,6 +859,7 @@ func defaultSchedulerTasks() map[string]SchedulerTaskConfig {
 		"backup_hourly":    task("@hourly", false, true, "5m"),
 		"disk_check":       task("@every 5m", true, false, ""),
 		"healthcheck_self": task("@every 5m", true, false, ""),
+		"health_probe":     task("@every 30s", true, false, ""),
 		"tor_health":       task("@every 10m", true, true, "5m"),
 		"i2p_health":       task("@every 10m", true, true, "5m"),
 	}
@@ -869,13 +905,25 @@ func LoadFile(path string) (*Config, error) {
 	cfg := DefaultConfig()
 	cfg.ConfigDir = filepath.Dir(path)
 	cfg.Server.Update.Branch = ""
-	if err := unmarshalMergedConfig(loadMergedValues(path), cfg); err != nil {
+	mergedValues, legacyGeoIPEnabled, degradedReasons := loadMergedValues(path)
+	cfg.DegradedReasons = append(cfg.DegradedReasons, degradedReasons...)
+	if removeLegacyGeoIPEnabled(mergedValues) {
+		legacyGeoIPEnabled = true
+	}
+	if err := unmarshalMergedConfig(mergedValues, cfg); err != nil {
 		log.Printf("configuration values could not be decoded; using built-in defaults: %v", err)
 		cfg = DefaultConfig()
 		cfg.ConfigDir = filepath.Dir(path)
+		cfg.DegradedReasons = append(cfg.DegradedReasons, degradedReasons...)
 	}
 	if err := loadOrCreateSecrets(path, cfg); err != nil {
-		return nil, err
+		if strings.Contains(err.Error(), "DNS credential") {
+			cfg.DegradedReasons = append(cfg.DegradedReasons, "config_migration_failed")
+			cfg.Server.SSL.LetsEncrypt.DNSCredentials = map[string]string{}
+			log.Printf("DNS credential configuration migration failed; the affected credentials remain unavailable")
+		} else {
+			return nil, err
+		}
 	}
 	applyEnvironmentOverrides(cfg)
 	if err := validateServerConfig(cfg); err != nil {
@@ -887,7 +935,7 @@ func LoadFile(path string) (*Config, error) {
 	if cfg.Server.Update.Branch == "" {
 		cfg.Server.Update.Branch = "stable"
 	}
-	needsSave := false
+	needsSave := legacyGeoIPEnabled
 	if strings.TrimSpace(cfg.Server.Port) == "" {
 		port, err := SelectAvailablePort()
 		if err != nil {
@@ -1085,6 +1133,26 @@ func validateServerConfig(cfg *Config) error {
 	if err := validateCacheConfig(&cfg.Server.Cache); err != nil {
 		return err
 	}
+	webUINotificationDefaults := DefaultConfig().Notify.WebUI
+	switch cfg.Notify.WebUI.Position {
+	case "top-right", "top-left", "bottom-right", "bottom-left":
+	default:
+		log.Printf("invalid configuration notify.webui.position; using %s", webUINotificationDefaults.Position)
+		cfg.Notify.WebUI.Position = webUINotificationDefaults.Position
+	}
+	if cfg.Notify.WebUI.Duration < 0 {
+		log.Printf("invalid configuration notify.webui.duration; using %d", webUINotificationDefaults.Duration)
+		cfg.Notify.WebUI.Duration = webUINotificationDefaults.Duration
+	}
+	if cfg.Notify.WebUI.WarningDuration < 0 {
+		log.Printf("invalid configuration notify.webui.warning_duration; using %d", webUINotificationDefaults.WarningDuration)
+		cfg.Notify.WebUI.WarningDuration = webUINotificationDefaults.WarningDuration
+	}
+	if cfg.WebUI.Accent != "" && !validAccentColor(cfg.WebUI.Accent) {
+		log.Printf("invalid configuration web.ui.accent; using built-in accent")
+		cfg.WebUI.Accent = ""
+	}
+	cfg.WebUI.Notifications.Announcements = validateAnnouncements(cfg.WebUI.Notifications.Announcements)
 	auditDefaults := DefaultConfig().Server.Logs.Audit
 	if cfg.Server.Logs.Audit.Events == nil {
 		cfg.Server.Logs.Audit.Events = make(map[string]bool, len(auditDefaults.Events))
@@ -1106,9 +1174,6 @@ func validateServerConfig(cfg *Config) error {
 	}
 	if cfg.Data.Trivy.Enabled && (strings.ContainsAny(cfg.Data.Trivy.Source, " \t\r\n") || !strings.Contains(cfg.Data.Trivy.Source, "/")) {
 		return fmt.Errorf("data.trivy.source must be a registry/repository OCI reference")
-	}
-	if strings.ContainsAny(cfg.Data.CVE.APIKey, "\x00\r\n") {
-		return fmt.Errorf("data.cve.api_key contains invalid characters")
 	}
 	if cfg.Server.SSL.MinVersion != "" && cfg.Server.SSL.MinVersion != "TLS1.2" && cfg.Server.SSL.MinVersion != "TLS1.3" {
 		return fmt.Errorf("server.ssl.min_version must be TLS1.2 or TLS1.3")
@@ -1151,6 +1216,8 @@ func validateServerConfig(cfg *Config) error {
 	validatePrivacyConfig(&cfg.Server.Privacy)
 	cfg.Server.GeoIP.DenyCountries = validateCountryCodes(cfg.Server.GeoIP.DenyCountries, "server.geoip.deny_countries")
 	cfg.Server.GeoIP.AllowCountries = validateCountryCodes(cfg.Server.GeoIP.AllowCountries, "server.geoip.allow_countries")
+	cfg.Server.GeoIP.UnknownBehavior = validateGeoIPBehavior(cfg.Server.GeoIP.UnknownBehavior, "server.geoip.unknown_behavior")
+	cfg.Server.GeoIP.TorBehavior = validateGeoIPBehavior(cfg.Server.GeoIP.TorBehavior, "server.geoip.tor_behavior")
 	if cfg.Server.GeoIP.Presets == nil {
 		cfg.Server.GeoIP.Presets = map[string][]string{}
 	}
@@ -1293,9 +1360,6 @@ func validateServerConfig(cfg *Config) error {
 	if diskLow.ThresholdPercent < 1 || diskLow.ThresholdPercent > 100 {
 		diskLow.ThresholdPercent = 85
 	}
-	if interval, err := time.ParseDuration(diskLow.CheckInterval); err != nil || interval < time.Minute {
-		diskLow.CheckInterval = "5m"
-	}
 	if repeat, err := time.ParseDuration(diskLow.Repeat); err != nil || repeat < time.Hour {
 		diskLow.Repeat = "24h"
 	}
@@ -1305,7 +1369,96 @@ func validateServerConfig(cfg *Config) error {
 	if cfg.Server.Maintenance.Cleanup.DiskThreshold < 1 || cfg.Server.Maintenance.Cleanup.DiskThreshold > 100 {
 		cfg.Server.Maintenance.Cleanup.DiskThreshold = 90
 	}
+	if cfg.Server.Maintenance.Cleanup.LogRetentionDays < 0 {
+		cfg.Server.Maintenance.Cleanup.LogRetentionDays = 7
+	}
+	if interval, err := time.ParseDuration(cfg.Server.Maintenance.SelfHealing.RetryInterval); err != nil || interval <= 0 {
+		cfg.Server.Maintenance.SelfHealing.RetryInterval = "30s"
+	}
+	if cfg.Server.Maintenance.SelfHealing.MaxAttempts < 0 {
+		cfg.Server.Maintenance.SelfHealing.MaxAttempts = 0
+	}
 	return nil
+}
+
+func validateAnnouncements(messages []AnnouncementConfig) []AnnouncementConfig {
+	valid := make([]AnnouncementConfig, 0, len(messages))
+	seen := make(map[string]struct{}, len(messages))
+	for index, message := range messages {
+		message.ID = strings.TrimSpace(message.ID)
+		if !validAnnouncementID(message.ID) || strings.TrimSpace(message.Message) == "" {
+			log.Printf("invalid configuration web.announcements.messages[%d]; skipping message with missing or invalid id or message", index)
+			continue
+		}
+		if _, exists := seen[message.ID]; exists {
+			log.Printf("invalid configuration web.announcements.messages[%d].id; duplicate id, skipping message", index)
+			continue
+		}
+		seen[message.ID] = struct{}{}
+		message.Type = strings.ToLower(strings.TrimSpace(message.Type))
+		if message.Type == "" {
+			message.Type = "info"
+		}
+		switch message.Type {
+		case "info", "warning", "error", "success":
+		default:
+			log.Printf("invalid configuration web.announcements.messages[%d].type; using info", index)
+			message.Type = "info"
+		}
+		start, hasStart := parseAnnouncementTime(message.Start)
+		end, hasEnd := parseAnnouncementTime(message.End)
+		if message.Start != "" && !hasStart || message.End != "" && !hasEnd || hasStart && hasEnd && !end.After(start) {
+			log.Printf("invalid configuration web.announcements.messages[%d] time window; skipping message", index)
+			continue
+		}
+		valid = append(valid, message)
+	}
+	return valid
+}
+
+func validAnnouncementID(value string) bool {
+	if len(value) == 0 || len(value) > 64 {
+		return false
+	}
+	first := value[0]
+	if !(first >= 'a' && first <= 'z' || first >= '0' && first <= '9') {
+		return false
+	}
+	for _, character := range value {
+		if character >= 'a' && character <= 'z' || character >= '0' && character <= '9' || character == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func parseAnnouncementTime(value string) (time.Time, bool) {
+	if value == "" {
+		return time.Time{}, false
+	}
+	parsed, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		return time.Time{}, false
+	}
+	_, offset := parsed.Zone()
+	return parsed.UTC(), offset == 0
+}
+
+func validAccentColor(value string) bool {
+	if len(value) != 7 || value[0] != '#' {
+		return false
+	}
+	for _, character := range value[1:] {
+		if character < '0' || character > '9' {
+			if character < 'a' || character > 'f' {
+				if character < 'A' || character > 'F' {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 func validateCacheConfig(settings *CacheConfig) error {
@@ -1405,6 +1558,18 @@ func validateCountryCodes(countries []string, key string) []string {
 		valid = append(valid, country)
 	}
 	return valid
+}
+
+func validateGeoIPBehavior(value, key string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", "allow":
+		return "allow"
+	case "block":
+		return "block"
+	default:
+		log.Printf("invalid configuration %s; using allow", key)
+		return "allow"
+	}
 }
 
 func validatePrivacyConfig(privacy *PrivacyConfig) {
@@ -1608,9 +1773,10 @@ server:
 %s
 
   geoip:
-    enabled: %t
     deny_countries: %s
     allow_countries: %s
+    unknown_behavior: %q
+    tor_behavior: %q
     presets: %s
 
   backup:
@@ -1723,6 +1889,12 @@ server:
         review_max_seconds: %d
         duplicate_window_hours: %d
 
+notify:
+  webui:
+    position: "%s"
+    duration: %d
+    warning_duration: %d
+
 web-ui:
   theme: "%s"
   logo: "%s"
@@ -1798,9 +1970,10 @@ cli:
 		cfg.Server.Scheduler.Timezone,
 		cfg.Server.Scheduler.CatchUpWindow,
 		formatSchedulerTasks(cfg.Server.Scheduler.Tasks),
-		cfg.Server.GeoIP.Enabled,
 		formatStringSlice(cfg.Server.GeoIP.DenyCountries),
 		formatStringSlice(cfg.Server.GeoIP.AllowCountries),
+		cfg.Server.GeoIP.UnknownBehavior,
+		cfg.Server.GeoIP.TorBehavior,
 		formatCountryPresets(cfg.Server.GeoIP.Presets),
 		cfg.Server.Backup.Encryption.Enabled,
 		cfg.Server.Backup.Retention.MaxBackups,
@@ -1860,11 +2033,14 @@ cli:
 		cfg.Server.Pages.Contact.Antispam.ReviewMinSeconds,
 		cfg.Server.Pages.Contact.Antispam.ReviewMaxSeconds,
 		cfg.Server.Pages.Contact.Antispam.DuplicateWindowHours,
+		cfg.Notify.WebUI.Position,
+		cfg.Notify.WebUI.Duration,
+		cfg.Notify.WebUI.WarningDuration,
 		cfg.WebUI.Theme,
 		cfg.WebUI.Logo,
 		cfg.WebUI.Favicon,
 		cfg.WebUI.Notifications.Enabled,
-		formatStringSlice(cfg.WebUI.Notifications.Announcements),
+		formatAnnouncementMessages(cfg.WebUI.Notifications.Announcements),
 		formatStringSlice(cfg.WebRobots.Allow),
 		formatStringSlice(cfg.WebRobots.Deny),
 		cfg.WebSecurity.Admin,
@@ -1881,6 +2057,7 @@ cli:
 	generated = strings.Replace(generated, "\n  logging:\n", "\n"+formatSSLConfigYAML(cfg.Server.SSL)+"\n  logging:\n", 1)
 	torAndI2P := fmt.Sprintf(`  tor:
     binary: %q
+    expose: %t
     use_network: %t
     max_circuits: %d
     startup_timeout: %d
@@ -1896,6 +2073,7 @@ cli:
     virtual_port: %d
   i2p:
     enabled: %t
+    expose: %t
     binary: %q
     sam_address: %q
     virtual_port: %d
@@ -1905,11 +2083,78 @@ cli:
     outbound_quantity: %d
     signature_type: %d
     bootstrap_timeout: %d
-`, cfg.Server.Tor.Binary, cfg.Server.Tor.UseNetwork, cfg.Server.Tor.MaxCircuits, cfg.Server.Tor.StartupTimeout, cfg.Server.Tor.CircuitTimeout, cfg.Server.Tor.BootstrapTimeout, cfg.Server.Tor.SafeLogging, cfg.Server.Tor.MaxStreamsPerCircuit, cfg.Server.Tor.CloseCircuitOnStreamLimit, cfg.Server.Tor.BandwidthRate, cfg.Server.Tor.BandwidthBurst, cfg.Server.Tor.MaxMonthlyBandwidth, cfg.Server.Tor.NumIntroPoints, cfg.Server.Tor.VirtualPort, cfg.Server.I2P.Enabled, cfg.Server.I2P.Binary, cfg.Server.I2P.SAMAddress, cfg.Server.I2P.VirtualPort, cfg.Server.I2P.InboundLength, cfg.Server.I2P.OutboundLength, cfg.Server.I2P.InboundQuantity, cfg.Server.I2P.OutboundQuantity, cfg.Server.I2P.SignatureType, cfg.Server.I2P.BootstrapTimeout)
-	generated = strings.Replace(generated, "\n  scheduler:", fmt.Sprintf("\n  maintenance:\n    cleanup:\n      disk_threshold: %d\n\n  scheduler:", cfg.Server.Maintenance.Cleanup.DiskThreshold), 1)
-	generated = strings.Replace(generated, "\ncli:\n  binary_download:", fmt.Sprintf("\ndata:\n  security_dir: %q\n  cve:\n    source: %q\n    filter_by_cpe: false\n  trivy:\n    enabled: %t\n    source: %q\n\ncli:\n  binary_download:", cfg.Data.SecurityDir, cfg.Data.CVE.Source, cfg.Data.Trivy.Enabled, cfg.Data.Trivy.Source), 1)
-	generated = strings.Replace(generated, "\nweb-ui:", "\n"+torAndI2P+"web-ui:", 1)
+`, cfg.Server.Tor.Binary, cfg.Server.Tor.Expose, cfg.Server.Tor.UseNetwork, cfg.Server.Tor.MaxCircuits, cfg.Server.Tor.StartupTimeout, cfg.Server.Tor.CircuitTimeout, cfg.Server.Tor.BootstrapTimeout, cfg.Server.Tor.SafeLogging, cfg.Server.Tor.MaxStreamsPerCircuit, cfg.Server.Tor.CloseCircuitOnStreamLimit, cfg.Server.Tor.BandwidthRate, cfg.Server.Tor.BandwidthBurst, cfg.Server.Tor.MaxMonthlyBandwidth, cfg.Server.Tor.NumIntroPoints, cfg.Server.Tor.VirtualPort, cfg.Server.I2P.Enabled, cfg.Server.I2P.Expose, cfg.Server.I2P.Binary, cfg.Server.I2P.SAMAddress, cfg.Server.I2P.VirtualPort, cfg.Server.I2P.InboundLength, cfg.Server.I2P.OutboundLength, cfg.Server.I2P.InboundQuantity, cfg.Server.I2P.OutboundQuantity, cfg.Server.I2P.SignatureType, cfg.Server.I2P.BootstrapTimeout)
+	generated = strings.Replace(generated, "\n  scheduler:", fmt.Sprintf("\n  maintenance:\n    self_healing:\n      retry_interval: %s\n      max_attempts: %d\n    cleanup:\n      disk_threshold: %d\n      log_retention_days: %d\n    notify:\n      on_enter: %t\n      on_exit: %t\n\n  scheduler:", cfg.Server.Maintenance.SelfHealing.RetryInterval, cfg.Server.Maintenance.SelfHealing.MaxAttempts, cfg.Server.Maintenance.Cleanup.DiskThreshold, cfg.Server.Maintenance.Cleanup.LogRetentionDays, cfg.Server.Maintenance.Notify.OnEnter, cfg.Server.Maintenance.Notify.OnExit), 1)
+	generated = strings.Replace(generated, "\ncli:\n  binary_download:", fmt.Sprintf("\ndata:\n  security_dir: %q\n  cve:\n    source: %q\n  trivy:\n    enabled: %t\n    source: %q\n\ncli:\n  binary_download:", cfg.Data.SecurityDir, cfg.Data.CVE.Source, cfg.Data.Trivy.Enabled, cfg.Data.Trivy.Source), 1)
+	generated = replaceConfigSection(generated, "\n  notifications:\n", "\n  pages:", "")
+	generated = replaceConfigSection(generated, "\nnotify:\n", "\nweb-ui:", formatNotifyYAML(cfg))
+	generated = replaceConfigSection(generated, "\nweb-ui:\n", "\ncli:\n", formatWebYAML(cfg))
+	generated = strings.Replace(generated, "\nweb:\n", "\n"+torAndI2P+"web:\n", 1)
 	return generated
+}
+
+func replaceConfigSection(content, startMarker, endMarker, replacement string) string {
+	start := strings.Index(content, startMarker)
+	if start < 0 {
+		return content
+	}
+	end := strings.Index(content[start+len(startMarker):], endMarker)
+	if end < 0 {
+		return content
+	}
+	end += start + len(startMarker)
+	return content[:start] + "\n" + replacement + content[end:]
+}
+
+func formatNotifyYAML(cfg *Config) string {
+	settings := cfg.Server.Notifications
+	var output strings.Builder
+	output.WriteString("notify:\n  email:\n")
+	output.WriteString(fmt.Sprintf("    smtp_host: %q\n    smtp_port: %d\n    smtp_username: %q\n    smtp_tls: %q\n", settings.Email.SMTP.Host, settings.Email.SMTP.Port, settings.Email.SMTP.Username, settings.Email.SMTP.TLS))
+	output.WriteString(fmt.Sprintf("    from_name: %q\n    from_email: %q\n    reply_to: %q\n", settings.Email.From.Name, settings.Email.From.Email, settings.Email.ReplyTo))
+	events := settings.Email.Events
+	if events == nil {
+		events = DefaultConfig().Server.Notifications.Email.Events
+	}
+	eventNames := make([]string, 0, len(events))
+	for name := range events {
+		eventNames = append(eventNames, name)
+	}
+	sort.Strings(eventNames)
+	for _, name := range eventNames {
+		output.WriteString(fmt.Sprintf("    events_%s: %t\n", name, events[name]))
+	}
+	output.WriteString(fmt.Sprintf("  disk_low:\n    enabled: %t\n    threshold_percent: %d\n    repeat: %s\n", bool(settings.DiskLow.Enabled), settings.DiskLow.ThresholdPercent, settings.DiskLow.Repeat))
+	output.WriteString(fmt.Sprintf("  webui:\n    position: %q\n    duration: %d\n    warning_duration: %d\n", cfg.Notify.WebUI.Position, cfg.Notify.WebUI.Duration, cfg.Notify.WebUI.WarningDuration))
+	return output.String()
+}
+
+func formatWebYAML(cfg *Config) string {
+	var output strings.Builder
+	output.WriteString("web:\n  ui:\n")
+	output.WriteString(fmt.Sprintf("    theme: %q\n    accent: %q\n    logo: %q\n    favicon: %q\n", cfg.WebUI.Theme, cfg.WebUI.Accent, cfg.WebUI.Logo, cfg.WebUI.Favicon))
+	output.WriteString(fmt.Sprintf("  announcements:\n    enabled: %t\n    messages:\n", bool(cfg.WebUI.Notifications.Enabled)))
+	output.WriteString(formatAnnouncementMessages(cfg.WebUI.Notifications.Announcements))
+	output.WriteString(fmt.Sprintf("  robots:\n    allow: %s\n    deny: %s\n", formatStringSlice(cfg.WebRobots.Allow), formatStringSlice(cfg.WebRobots.Deny)))
+	output.WriteString(fmt.Sprintf("  llms:\n    include_endpoints: %t\n    include_schemas: %t\n    custom_sections: %s\n", cfg.WebLLMS.IncludeEndpoints, cfg.WebLLMS.IncludeSchemas, formatStringSlice(cfg.WebLLMS.CustomSections)))
+	output.WriteString(fmt.Sprintf("  security:\n    admin: %q\n    cors: %q\n    report_url: %q\n    contact: %q\n    policy: %q\n    expires: %q\n    keyservers: %s\n    publish_pgp_key: %t\n", cfg.WebSecurity.Admin, cfg.WebSecurity.CORS, cfg.WebSecurity.ReportURL, cfg.WebSecurity.Contact, cfg.WebSecurity.Policy, cfg.WebSecurity.Expires, formatStringSlice(cfg.WebSecurity.Keyservers), bool(cfg.WebSecurity.PublishPGPKey)))
+	return output.String()
+}
+
+func formatAnnouncementMessages(messages []AnnouncementConfig) string {
+	if len(messages) == 0 {
+		return "      []\n"
+	}
+	encoded, err := yaml.Marshal(messages)
+	if err != nil {
+		return "      []\n"
+	}
+	lines := strings.Split(strings.TrimSuffix(string(encoded), "\n"), "\n")
+	var output strings.Builder
+	for _, line := range lines {
+		output.WriteString("      " + line + "\n")
+	}
+	return output.String()
 }
 
 func formatLogsYAML(logs LogsConfig) string {
@@ -2014,6 +2259,9 @@ func formatSchedulerTasks(tasks map[string]SchedulerTaskConfig) string {
 		}
 		if task.RetryDelay != "" {
 			fmt.Fprintf(&builder, "        retry_delay: %s\n", strconv.Quote(task.RetryDelay))
+		}
+		if task.Timeout != "" {
+			fmt.Fprintf(&builder, "        timeout: %s\n", strconv.Quote(task.Timeout))
 		}
 	}
 	return strings.TrimSuffix(builder.String(), "\n")

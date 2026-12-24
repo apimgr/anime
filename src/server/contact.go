@@ -929,10 +929,12 @@ func (s *Server) contactFailure(w http.ResponseWriter, r *http.Request, api bool
 	}
 	if api {
 		language := s.resolvedLanguage(r)
-		w.Header().Set("Content-Type", "application/problem+json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(http.StatusBadRequest)
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{"type": "about:blank", "title": i18n.Translate(language, "errors.bad_request"), "status": http.StatusBadRequest, "detail": localizedContactError(language, message), "errors": localizedContactErrors(language, errors), "form_token": formToken, "captcha": contactCaptchaDescriptor(s.contactCaptchaProvider(r), captcha, s.cfg.Server.Pages.Contact.CaptchaSiteKey)})
+		writeAPIError(w, http.StatusBadRequest, "VALIDATION_FAILED", localizedContactError(language, message), map[string]interface{}{
+			"errors":     localizedContactErrors(language, errors),
+			"form_token": formToken,
+			"captcha":    contactCaptchaDescriptor(s.contactCaptchaProvider(r), captcha, s.cfg.Server.Pages.Contact.CaptchaSiteKey),
+		})
 		return
 	}
 	s.renderContactFormWithStatus(w, r, kind, securityMode, values, errors, formToken, captcha, http.StatusBadRequest)

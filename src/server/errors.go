@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json"
 	"io"
 	"log"
 	"net/http"
@@ -25,13 +24,13 @@ func (s *Server) methodNotAllowed(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/mcp", "/api/mcp", "/api/v1/server/mcp":
 		allow = http.MethodPost
-	case "/graphql", "/api/graphql", "/api/v1/server/graphql", "/api/v1/server/contact":
+	case "/api/graphql", "/api/v1/server/graphql", "/api/v1/server/contact":
 		allow = "GET, POST"
 	case "/api/v1/server/preferences", "/server/preferences", "/server/preferences/tokens", "/server/contact":
 		allow = "GET, POST"
 	}
 	w.Header().Set("Allow", allow)
-	if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/api" || r.URL.Path == "/mcp" || r.URL.Path == "/graphql" {
+	if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" {
 		writeProblem(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
@@ -93,48 +92,30 @@ func (s *Server) recoverRequests(next http.Handler) http.Handler {
 }
 
 func wantsHTML(r *http.Request) bool {
-	if strings.HasPrefix(r.URL.Path, "/api") || strings.HasPrefix(r.URL.Path, "/graphql") {
+	if strings.HasPrefix(r.URL.Path, "/api") {
 		return false
 	}
 	accept := r.Header.Get("Accept")
-	return accept == "" || strings.Contains(accept, "text/html")
+	return accept == "" || acceptsMediaType(accept, "text/html")
 }
 
 func wantsJSON(r *http.Request) bool {
-	return strings.Contains(strings.ToLower(r.Header.Get("Accept")), "application/json")
+	return acceptsMediaType(r.Header.Get("Accept"), "application/json")
 }
 
 func writeFallbackError(w http.ResponseWriter, r *http.Request, status int) {
-	if strings.Contains(r.Header.Get("Accept"), "text/plain") {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.WriteHeader(status)
-		_, _ = w.Write([]byte(http.StatusText(status) + "\n"))
+	if wantsJSON(r) {
+		writeProblem(w, status, "")
 		return
 	}
-	if wantsJSON(r) {
-		code := map[int]string{
-			http.StatusBadRequest: "BAD_REQUEST", http.StatusUnauthorized: "UNAUTHORIZED",
-			http.StatusForbidden: "FORBIDDEN", http.StatusNotFound: "NOT_FOUND",
-			http.StatusMethodNotAllowed: "METHOD_NOT_ALLOWED", http.StatusConflict: "CONFLICT",
-			http.StatusTooManyRequests: "RATE_LIMITED", http.StatusInternalServerError: "SERVER_ERROR",
-			http.StatusServiceUnavailable: "MAINTENANCE",
-		}[status]
-		if code == "" {
-			code = "SERVER_ERROR"
-		}
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if acceptsMediaType(r.Header.Get("Accept"), "text/plain") {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
-			"ok": false, "error": code, "message": http.StatusText(status),
-		})
+		_, _ = w.Write([]byte("ERROR: " + errorCodeForStatus(status) + ": " + http.StatusText(status) + "\n"))
 		return
 	}
 	if !wantsHTML(r) {
-		w.Header().Set("Content-Type", "application/problem+json; charset=utf-8")
-		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
-			"type": "about:blank", "title": http.StatusText(status), "status": status,
-		})
+		writeProblem(w, status, "")
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

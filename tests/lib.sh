@@ -16,9 +16,11 @@ INTERNAL_NAME=$(sed -n 's/^internal_name:[[:space:]]*//p' "$PROJECT_DIR/IDEA.md"
 INTERNAL_ORG=$(sed -n 's/^internal_org:[[:space:]]*//p' "$PROJECT_DIR/IDEA.md" | head -n1)
 INTERNAL_NAME=${INTERNAL_NAME:-$PROJECT_NAME}
 INTERNAL_ORG=${INTERNAL_ORG:-$PROJECT_ORG}
-TEMP_BASE=${TMPDIR:-/tmp}
-mkdir -p "$TEMP_BASE/$PROJECT_ORG"
-TEST_DIR=$(mktemp -d "$TEMP_BASE/$PROJECT_ORG/$INTERNAL_NAME-XXXXXX")
+PROJECT_TMP_DIR=${PROJECT_TMP_DIR:-${TMPDIR:-$HOME/.local/tmp}/$PROJECT_ORG/$INTERNAL_NAME}
+GO_CACHE=${GO_CACHE:-"$PROJECT_TMP_DIR/go/mod"}
+GO_BUILD=${GO_BUILD:-"$PROJECT_TMP_DIR/go/build"}
+mkdir -p "$PROJECT_TMP_DIR/runs"
+TEST_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/$INTERNAL_NAME-XXXXXX")
 SERVER_CONTAINER=
 TEST_NETWORK="${TEST_NETWORK:-${PROJECT_NAME}-test-net-${BASHPID:-$$}}"
 TEST_NETWORK_CREATED=0
@@ -31,9 +33,6 @@ new_container_name() {
 
 cleanup_test_environment() {
   local exit_status=$?
-  if ((exit_status != 0)); then
-    printf 'Test artifacts retained at %s\n' "$TEST_DIR" >&2
-  fi
   if [[ -n "$SERVER_CONTAINER" ]]; then
     docker rm -f "$SERVER_CONTAINER" >/dev/null 2>&1 || true
   fi
@@ -46,9 +45,10 @@ cleanup_test_environment() {
   if ((TEST_NETWORK_CREATED)); then
     docker network rm "$TEST_NETWORK" >/dev/null 2>&1 || true
   fi
-  if ((exit_status == 0)); then
-    rm -rf "$TEST_DIR"
+  if [[ -d "$TEST_DIR" ]]; then
+    rm -r -- "$TEST_DIR" || printf 'Failed to remove test directory: %s\n' "$TEST_DIR" >&2
   fi
+  return "$exit_status"
 }
 trap cleanup_test_environment EXIT INT TERM
 
@@ -72,13 +72,12 @@ require_command() {
 
 build_test_binaries() {
   require_command docker
-  local go_cache=${GO_CACHE:-"$TEST_DIR/go-cache"} go_build=${GO_BUILD:-"$TEST_DIR/go-build"}
-  mkdir -p "$TEST_DIR/bin" "$go_cache" "$go_build"
+  mkdir -p "$TEST_DIR/bin" "$GO_CACHE" "$GO_BUILD"
   timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck --network "$TEST_NETWORK" --name "$(new_container_name)" \
     --memory=4g --cpus=2 \
     -v "$PROJECT_DIR:/app" -v "$TEST_DIR/bin:/out" \
-    -v "$go_cache:/usr/local/share/go/pkg/mod" \
-    -v "$go_build:/usr/local/share/go/cache" \
+    -v "$GO_CACHE:/usr/local/share/go/pkg/mod" \
+    -v "$GO_BUILD:/usr/local/share/go/cache" \
     -w /app -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
     casjaysdev/go:latest sh -c \
     'go build -buildvcs=false -gcflags "all=-N -l" -o /out/anime ./src && go build -buildvcs=false -gcflags "all=-N -l" -o /out/anime-cli ./src/client'
@@ -88,8 +87,25 @@ start_test_server() {
   local port=${1:-$((62000 + RANDOM % 3000))}
   require_command docker
   mkdir -p "$TEST_DIR/config" "$TEST_DIR/data" "$TEST_DIR/logs" "$TEST_DIR/cache" "$TEST_DIR/backup"
+  if [[ ! -f "$TEST_DIR/config/server.yml" ]]; then
+    cat >"$TEST_DIR/config/server.yml" <<'EOF'
+server:
+  tor:
+    expose: true
+  i2p:
+    expose: true
+scheduler:
+  tasks:
+    geoip_update:
+      enabled: false
+    blocklist_update:
+      enabled: false
+    cve_update:
+      enabled: false
+EOF
+  fi
   SERVER_CONTAINER=$(new_container_name)
-  docker run -d --no-healthcheck --network "$TEST_NETWORK" --name "$SERVER_CONTAINER" --memory=1g --cpus=1 \
+  docker run -d --no-healthcheck --network "$TEST_NETWORK" --name "$SERVER_CONTAINER" --memory=8g --cpus=2 \
     --publish "172.17.0.1:$port:8080" \
     --volume "$TEST_DIR/bin:/state/bin:ro" \
     --volume "$TEST_DIR/config:/state/config" \
@@ -112,14 +128,14 @@ start_test_server() {
 }
 
 run_operator_auth_tests() {
-  local route=/api/v1/debug/routes status operator_token primary_token linked_token response
+  local route=/debug/routes status operator_token primary_token linked_token response
   operator_token=$(docker exec "$SERVER_CONTAINER" sh -c 'awk "/^server:/{inside=1; next} inside && /^[^[:space:]]/{exit} inside && /^[[:space:]]+token:[[:space:]]*/{sub(/^[[:space:]]+token:[[:space:]]*/, \"\"); print; exit}" /state/config/secrets.yml')
   if [[ "$operator_token" != adm_* ]]; then
     docker exec "$SERVER_CONTAINER" sh -c 'ls -ldn /state /state/config; ls -ln /state/config; if [ -f /state/config/secrets.yml ] && grep -Eq "^[[:space:]]+token:[[:space:]]+adm_" /state/config/secrets.yml; then echo "operator token key and prefix are present"; else echo "operator token key or prefix is missing"; fi' >&2 || true
     fail 'operator token was not generated in secrets.yml'
   fi
-  primary_token=$(curl -q -fsS --max-time 10 -H 'Content-Type: application/json' -d '{}' "$BASE_URL/api/v1/server/preferences/tokens/primary" | jq -er '.data.owner_token') || fail 'primary owner token could not be issued for auth checks'
-  response=$(curl -q -fsS --max-time 10 -X POST -H "Authorization: Bearer $primary_token" -H 'Content-Type: application/json' -d '{"name":"integration-linked"}' "$BASE_URL/api/v1/server/preferences/tokens") || fail 'linked owner token could not be issued for auth checks'
+  primary_token=$(curl -q -fsS --max-time 10 -H 'Accept: application/json' -H 'Content-Type: application/json' -d '{}' "$BASE_URL/api/v1/server/preferences/tokens/primary" | jq -er '.data.owner_token') || fail 'primary owner token could not be issued for auth checks'
+  response=$(curl -q -fsS --max-time 10 -X POST -H "Authorization: Bearer $primary_token" -H 'Accept: application/json' -H 'Content-Type: application/json' -d '{"name":"integration-linked"}' "$BASE_URL/api/v1/server/preferences/tokens") || fail 'linked owner token could not be issued for auth checks'
   linked_token=$(printf '%s' "$response" | jq -er '.data.token') || fail 'linked owner token response was invalid'
   API_TOKEN=$linked_token
   export API_TOKEN
@@ -196,10 +212,10 @@ run_api_smoke_tests() {
   [[ "$response" == *'User-agent'* ]] || fail 'robots.txt is invalid'
   response=$(curl -q -fsS "$BASE_URL/.well-known/security.txt") || fail 'security.txt request failed'
   [[ "$response" =~ [^[:space:]] ]] || fail 'security.txt is empty'
-  curl -q -fsS "$BASE_URL/api/v1/server/healthz" | jq -e '(.status == "healthy") or (.status == "degraded")' >/dev/null || fail 'health JSON endpoint failed'
+  curl -q -fsS -H 'Accept: application/json' "$BASE_URL/api/v1/server/healthz" | jq -e '(.status == "healthy") or (.status == "degraded")' >/dev/null || fail 'health JSON endpoint failed'
   response=$(curl -q -fsS "$BASE_URL/api/v1/server/healthz.txt") || fail 'health text endpoint request failed'
   [[ "$response" == *'status: healthy'* || "$response" == *'status: degraded'* ]] || fail 'health text endpoint failed'
-  curl -q -fsS "$BASE_URL/api/v1/stats" | jq -e . >/dev/null || fail 'stats JSON endpoint failed'
+  curl -q -fsS -H 'Accept: application/json' "$BASE_URL/api/v1/stats" | jq -e . >/dev/null || fail 'stats JSON endpoint failed'
   response=$(curl -q -fsS "$BASE_URL/api/v1/stats.txt") || fail 'stats text endpoint request failed'
   [[ "$response" =~ [^[:space:]] ]] || fail 'stats text endpoint returned empty content'
   local html plain

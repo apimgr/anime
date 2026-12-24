@@ -278,6 +278,8 @@ func TestRunHTTPActionsAndFailures(t *testing.T) {
 			}
 		}
 		switch r.URL.Path {
+		case "/api/autodiscover":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "data": map[string]interface{}{"name": "anime"}})
 		case "/api/v1/server/healthz":
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{"status": "healthy", "version": "test"})
 		case "/api/v1/random":
@@ -343,6 +345,24 @@ func TestRunHTTPActionsAndFailures(t *testing.T) {
 	expectedLanguage = "en"
 	if err := run([]string{"--server", server.URL + "/", "random"}, &out, &errOut); err != nil {
 		t.Fatalf("trailing slash server URL: %v", err)
+	}
+}
+
+func TestDomainServerURL(t *testing.T) {
+	for _, test := range []struct {
+		domain string
+		port   string
+		want   string
+	}{
+		{"anime.local", "", "https://anime.local"},
+		{"anime.local", "80", "http://anime.local:80"},
+		{"anime.local", "8080", "https://anime.local:8080"},
+		{"https://anime.local/base/", "8080", "https://anime.local/base"},
+		{"anime.local,quotes.local", "", "https://anime.local"},
+	} {
+		if got := domainServerURL(test.domain, test.port); got != test.want {
+			t.Errorf("domainServerURL(%q, %q) = %q, want %q", test.domain, test.port, got, test.want)
+		}
 	}
 }
 

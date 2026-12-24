@@ -16,7 +16,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/user"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -60,6 +62,7 @@ type FileMetadata struct {
 type CreateOptions struct {
 	ConfigDir   string
 	DataDir     string
+	CacheDir    string
 	OutputPath  string
 	AppVersion  string
 	Password    string
@@ -72,13 +75,28 @@ type CreateOptions struct {
 // Create builds a portable, checksummed tar.gz archive and optionally encrypts
 // it with AES-256-GCM using an Argon2id-derived key.
 func Create(options CreateOptions) (Manifest, error) {
+	return CreateContext(context.Background(), options)
+}
+
+// CreateContext builds a backup and uses ctx for the database snapshot.
+func CreateContext(ctx context.Context, options CreateOptions) (Manifest, error) {
+	if ctx == nil {
+		return Manifest{}, errors.New("backup context is required")
+	}
+	if err := ctx.Err(); err != nil {
+		return Manifest{}, err
+	}
 	if options.OutputPath == "" {
 		return Manifest{}, errors.New("backup output path is required")
 	}
 	if options.Compliance && options.Password == "" {
 		return Manifest{}, errors.New("backup refused: set server.backup.encryption_password in secrets.yml")
 	}
-	files, err := collectFiles(options.ConfigDir, options.DataDir, options.IncludeData, options.IncludeSSL)
+	tempDir, err := backupTempDirectory(options.CacheDir, options.OutputPath)
+	if err != nil {
+		return Manifest{}, err
+	}
+	files, err := collectFiles(ctx, options.ConfigDir, options.DataDir, tempDir, options.IncludeData, options.IncludeSSL)
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -130,7 +148,7 @@ func Create(options CreateOptions) (Manifest, error) {
 	if !manifest.Encrypted && strings.HasSuffix(output, ".enc") {
 		return Manifest{}, errors.New("encrypted backup extension requires a configured password")
 	}
-	if err := writeAtomic(output, archiveFiles); err != nil {
+	if err := stageAndWriteArchive(tempDir, output, archiveFiles); err != nil {
 		return Manifest{}, err
 	}
 	if err := Verify(output, options.Password, RestoreLimits{}); err != nil {
@@ -143,11 +161,26 @@ func Create(options CreateOptions) (Manifest, error) {
 // CreateIncremental writes a cumulative differential archive against one full
 // backup. It includes changed files only and records removals in the manifest.
 func CreateIncremental(options CreateOptions, basePath string) (Manifest, error) {
+	return CreateIncrementalContext(context.Background(), options, basePath)
+}
+
+// CreateIncrementalContext builds a differential backup and uses ctx for its database snapshot.
+func CreateIncrementalContext(ctx context.Context, options CreateOptions, basePath string) (Manifest, error) {
+	if ctx == nil {
+		return Manifest{}, errors.New("backup context is required")
+	}
+	if err := ctx.Err(); err != nil {
+		return Manifest{}, err
+	}
 	if options.OutputPath == "" || basePath == "" {
 		return Manifest{}, errors.New("incremental output and base backup paths are required")
 	}
 	if options.Compliance && options.Password == "" {
 		return Manifest{}, errors.New("backup refused: set server.backup.encryption_password in secrets.yml")
+	}
+	tempDir, err := backupTempDirectory(options.CacheDir, options.OutputPath)
+	if err != nil {
+		return Manifest{}, err
 	}
 	baseManifest, err := readManifest(basePath, options.Password)
 	if err != nil {
@@ -164,7 +197,7 @@ func CreateIncremental(options CreateOptions, basePath string) (Manifest, error)
 		return Manifest{}, fmt.Errorf("read incremental base archive: %w", err)
 	}
 	baseDigest := sha256.Sum256(baseBytes)
-	files, err := collectFiles(options.ConfigDir, options.DataDir, options.IncludeData, options.IncludeSSL)
+	files, err := collectFiles(ctx, options.ConfigDir, options.DataDir, tempDir, options.IncludeData, options.IncludeSSL)
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -230,7 +263,7 @@ func CreateIncremental(options CreateOptions, basePath string) (Manifest, error)
 	if !manifest.Encrypted && strings.HasSuffix(output, ".enc") {
 		return Manifest{}, errors.New("encrypted backup extension requires a configured password")
 	}
-	if err := writeAtomic(output, archiveBytes); err != nil {
+	if err := stageAndWriteArchive(tempDir, output, archiveBytes); err != nil {
 		return Manifest{}, err
 	}
 	if err := Verify(output, options.Password, RestoreLimits{}); err != nil {
@@ -403,74 +436,48 @@ func checksumFiles(files map[string][]byte) string {
 	return "sha256:" + hex.EncodeToString(hasher.Sum(nil))
 }
 
-func collectFiles(configDir, dataDir string, includeData, includeSSL bool) (map[string][]byte, error) {
+func collectFiles(ctx context.Context, configDir, dataDir, tempDir string, includeData, includeSSL bool) (map[string][]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	files := make(map[string][]byte)
 	dropinDir := ""
 	if configDir != "" {
 		dropinDir = filepath.Base(config.DropinDirectory(configDir))
 	}
-	databaseSnapshot, hasDatabase, err := snapshotSQLite(dataDir)
+	databaseSnapshot, hasDatabase, err := snapshotSQLite(ctx, dataDir, tempDir)
 	if err != nil {
 		return nil, err
 	}
-	for _, root := range []struct{ prefix, path string }{{"config", configDir}, {"data", dataDir}} {
-		if root.path == "" {
-			continue
-		}
-		err := filepath.WalkDir(root.path, func(path string, entry os.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			if entry.IsDir() {
-				return nil
-			}
-			info, err := entry.Info()
-			if err != nil {
-				return err
-			}
-			if !info.Mode().IsRegular() {
-				return fmt.Errorf("backup source %q is not a regular file", path)
-			}
-			rel, err := filepath.Rel(root.path, path)
-			if err != nil {
-				return err
-			}
-			name := filepath.ToSlash(filepath.Join(root.prefix, rel))
-			if root.prefix == "config" {
-				allowed := name == "config/server.yml" || name == "config/secrets.yml" || strings.HasPrefix(name, "config/"+dropinDir+"/") || strings.HasPrefix(name, "config/assets/") || strings.HasPrefix(name, "config/template/")
-				if includeSSL && strings.HasPrefix(name, "config/ssl/") {
-					allowed = true
-				}
-				if !allowed {
-					return nil
-				}
-			} else if name != "data/db/server.db" && !includeData {
-				return nil
-			}
-			if name == "data/db/server.db-wal" || name == "data/db/server.db-shm" || name == "data/db/server.db-journal" {
-				return nil
-			}
-			var contents []byte
-			if name == "data/db/server.db" && hasDatabase {
-				contents = databaseSnapshot
-			} else {
-				contents, err = os.ReadFile(path)
-				if err != nil {
-					return fmt.Errorf("read backup source %q: %w", name, err)
-				}
-			}
-			if name == "config/secrets.yml" || name == "config/server.yml" {
-				contents, err = removeBackupPassword(contents)
-				if err != nil {
-					return fmt.Errorf("sanitize secrets in backup: %w", err)
-				}
-			}
-			files[name] = contents
-			return nil
-		})
+	if err := walkBackupSelection(configDir, "config", []string{"server.yml", "secrets.yml", dropinDir, "template"}, includeSSL, func(path, name string) error {
+		contents, err := os.ReadFile(path)
 		if err != nil {
-			return nil, fmt.Errorf("collect %s backup files: %w", root.prefix, err)
+			return backupReadError(path, name, err)
 		}
+		if name == "config/secrets.yml" || name == "config/server.yml" {
+			contents, err = removeBackupPassword(contents)
+			if err != nil {
+				return fmt.Errorf("sanitize secrets in backup: %w", err)
+			}
+		}
+		files[name] = contents
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("collect config backup files: %w", err)
+	}
+	if err := walkBackupSelection(dataDir, "data", []string{"assets", "db/server.db"}, includeData, func(path, name string) error {
+		if name == "data/db/server.db" && hasDatabase {
+			files[name] = databaseSnapshot
+			return nil
+		}
+		contents, err := os.ReadFile(path)
+		if err != nil {
+			return backupReadError(path, name, err)
+		}
+		files[name] = contents
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("collect data backup files: %w", err)
 	}
 	externalTLS, err := externalTLSFiles(configDir)
 	if err != nil {
@@ -480,6 +487,17 @@ func collectFiles(configDir, dataDir string, includeData, includeSSL bool) (map[
 		contents, err := os.ReadFile(sourcePath)
 		if err != nil {
 			return nil, fmt.Errorf("read external TLS backup source %q: %w", archivePath, err)
+		}
+		files[archivePath] = contents
+	}
+	referencedTLS, err := referencedTLSFiles(configDir)
+	if err != nil {
+		return nil, err
+	}
+	for archivePath, sourcePath := range referencedTLS {
+		contents, err := os.ReadFile(sourcePath)
+		if err != nil {
+			return nil, fmt.Errorf("read referenced TLS backup source %q: %w", archivePath, err)
 		}
 		files[archivePath] = contents
 	}
@@ -495,49 +513,25 @@ func sourceModTimes(configDir, dataDir string, includeData, includeSSL bool) (ma
 	if configDir != "" {
 		dropinDir = filepath.Base(config.DropinDirectory(configDir))
 	}
-	for _, root := range []struct{ prefix, path string }{{"config", configDir}, {"data", dataDir}} {
-		if root.path == "" {
-			continue
-		}
-		err := filepath.WalkDir(root.path, func(path string, entry os.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			if entry.IsDir() {
-				return nil
-			}
-			info, err := entry.Info()
-			if err != nil {
-				return err
-			}
-			if !info.Mode().IsRegular() {
-				return fmt.Errorf("backup source %q is not a regular file", path)
-			}
-			rel, err := filepath.Rel(root.path, path)
-			if err != nil {
-				return err
-			}
-			name := filepath.ToSlash(filepath.Join(root.prefix, rel))
-			if name == "data/db/server.db-wal" || name == "data/db/server.db-shm" || name == "data/db/server.db-journal" {
-				return nil
-			}
-			if root.prefix == "config" {
-				allowed := name == "config/server.yml" || name == "config/secrets.yml" || strings.HasPrefix(name, "config/"+dropinDir+"/") || strings.HasPrefix(name, "config/assets/") || strings.HasPrefix(name, "config/template/")
-				if includeSSL && strings.HasPrefix(name, "config/ssl/") {
-					allowed = true
-				}
-				if !allowed {
-					return nil
-				}
-			} else if name != "data/db/server.db" && !includeData {
-				return nil
-			}
-			result[name] = info.ModTime().UTC()
-			return nil
-		})
+	if err := walkBackupSelection(configDir, "config", []string{"server.yml", "secrets.yml", dropinDir, "template"}, includeSSL, func(path, name string) error {
+		info, err := os.Stat(path)
 		if err != nil {
-			return nil, fmt.Errorf("inspect backup source timestamps: %w", err)
+			return backupReadError(path, name, err)
 		}
+		result[name] = info.ModTime().UTC()
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("inspect config backup timestamps: %w", err)
+	}
+	if err := walkBackupSelection(dataDir, "data", []string{"assets", "db/server.db"}, includeData, func(path, name string) error {
+		info, err := os.Stat(path)
+		if err != nil {
+			return backupReadError(path, name, err)
+		}
+		result[name] = info.ModTime().UTC()
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("inspect data backup timestamps: %w", err)
 	}
 	externalTLS, err := externalTLSFiles(configDir)
 	if err != nil {
@@ -550,7 +544,104 @@ func sourceModTimes(configDir, dataDir string, includeData, includeSSL bool) (ma
 		}
 		result[archivePath] = info.ModTime().UTC()
 	}
+	referencedTLS, err := referencedTLSFiles(configDir)
+	if err != nil {
+		return nil, err
+	}
+	for archivePath, sourcePath := range referencedTLS {
+		info, err := os.Stat(sourcePath)
+		if err != nil {
+			return nil, fmt.Errorf("inspect referenced TLS backup source %q: %w", archivePath, err)
+		}
+		result[archivePath] = info.ModTime().UTC()
+	}
 	return result, nil
+}
+
+func walkBackupSelection(root, prefix string, selected []string, includeAll bool, visit func(string, string) error) error {
+	if root == "" {
+		return nil
+	}
+	items := append([]string(nil), selected...)
+	if includeAll && prefix == "data" {
+		items = append(items, ".")
+	}
+	if prefix == "config" && includeAll {
+		items = append(items, "ssl")
+	}
+	seen := make(map[string]struct{})
+	for _, item := range items {
+		if item == "" {
+			continue
+		}
+		path := root
+		if item != "." {
+			path = filepath.Join(root, item)
+		}
+		if _, err := os.Lstat(path); os.IsNotExist(err) {
+			continue
+		} else if err != nil {
+			return fmt.Errorf("inspect selected backup path %q: %w", path, err)
+		}
+		err := filepath.WalkDir(path, func(candidate string, entry os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if entry.IsDir() {
+				return nil
+			}
+			if entry.Type()&os.ModeSymlink != 0 {
+				if includeAll && prefix == "data" {
+					return nil
+				}
+				return fmt.Errorf("selected backup source %q is a symlink", candidate)
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			if !info.Mode().IsRegular() {
+				return fmt.Errorf("selected backup source %q is not a regular file", candidate)
+			}
+			rel, err := filepath.Rel(root, candidate)
+			if err != nil {
+				return err
+			}
+			name := filepath.ToSlash(filepath.Join(prefix, rel))
+			if name == "data/db/server.db" && includeAll || name == "data/db/server.db-wal" || name == "data/db/server.db-shm" || name == "data/db/server.db-journal" {
+				return nil
+			}
+			if _, ok := seen[name]; ok {
+				return nil
+			}
+			seen[name] = struct{}{}
+			return visit(candidate, name)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func backupReadError(path, name string, err error) error {
+	owner := "unknown"
+	mode := "unknown"
+	if info, statErr := os.Stat(path); statErr == nil {
+		mode = info.Mode().String()
+		value := reflect.ValueOf(info.Sys())
+		if value.IsValid() && value.Kind() == reflect.Pointer && !value.IsNil() {
+			field := value.Elem().FieldByName("Uid")
+			if field.IsValid() && field.CanUint() {
+				owner = fmt.Sprint(field.Uint())
+			}
+		}
+	}
+	runningAs := "unknown"
+	if current, currentErr := user.Current(); currentErr == nil {
+		runningAs = current.Uid
+	}
+	return fmt.Errorf("read backup source %q: open %s: %v (owner %s, mode %s, running as %s)", name, path, err, owner, mode, runningAs)
 }
 
 func removeBackupPassword(contents []byte) ([]byte, error) {
@@ -579,7 +670,27 @@ func removeBackupPassword(contents []byte) ([]byte, error) {
 	return yaml.Marshal(values)
 }
 
-func snapshotSQLite(dataDir string) ([]byte, bool, error) {
+func backupTempDirectory(cacheDir, outputPath string) (string, error) {
+	if cacheDir == "" {
+		cacheDir = filepath.Dir(outputPath)
+		tempDir := filepath.Join(cacheDir, "tmp")
+		if err := os.MkdirAll(tempDir, 0700); err != nil {
+			return "", fmt.Errorf("create backup temporary directory %q: %w", tempDir, err)
+		}
+		return tempDir, nil
+	}
+	tempDir := filepath.Join(cacheDir, "tmp")
+	info, err := os.Stat(tempDir)
+	if err != nil {
+		return "", fmt.Errorf("backup temporary directory %q is unavailable: %w", tempDir, err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("backup temporary path %q is not a directory", tempDir)
+	}
+	return tempDir, nil
+}
+
+func snapshotSQLite(ctx context.Context, dataDir, tempDir string) ([]byte, bool, error) {
 	databasePath := filepath.Join(dataDir, "db", "server.db")
 	info, err := os.Lstat(databasePath)
 	if errors.Is(err, os.ErrNotExist) {
@@ -591,31 +702,31 @@ func snapshotSQLite(dataDir string) ([]byte, bool, error) {
 	if !info.Mode().IsRegular() {
 		return nil, false, errors.New("SQLite database is not a regular file")
 	}
-	tempRoot := filepath.Join(os.TempDir(), paths.OrgName)
-	if err := os.MkdirAll(tempRoot, 0755); err != nil {
-		return nil, false, fmt.Errorf("create SQLite snapshot temp namespace: %w", err)
-	}
-	stage, err := os.MkdirTemp(tempRoot, paths.InternalName+"-")
+	placeholder, err := os.CreateTemp(tempDir, ".anime-snapshot-*.db")
 	if err != nil {
-		return nil, false, fmt.Errorf("create SQLite snapshot directory: %w", err)
+		return nil, false, fmt.Errorf("create SQLite snapshot in %q: %w", tempDir, err)
 	}
-	defer func() { _ = os.RemoveAll(stage) }()
-	if err := os.Chmod(stage, 0700); err != nil {
-		return nil, false, err
+	snapshotPath := placeholder.Name()
+	if err := placeholder.Close(); err != nil {
+		_ = os.Remove(snapshotPath)
+		return nil, false, fmt.Errorf("close SQLite snapshot staging file: %w", err)
 	}
-	snapshotPath := filepath.Join(stage, "server.db")
+	if err := os.Remove(snapshotPath); err != nil {
+		return nil, false, fmt.Errorf("prepare SQLite snapshot staging file: %w", err)
+	}
+	defer func() { _ = os.Remove(snapshotPath) }()
 	db, err := sql.Open("sqlite", databasePath)
 	if err != nil {
 		return nil, false, fmt.Errorf("open SQLite database for snapshot: %w", err)
 	}
 	db.SetMaxOpenConns(1)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	snapshotContext, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	if err := db.PingContext(ctx); err != nil {
+	if err := db.PingContext(snapshotContext); err != nil {
 		_ = db.Close()
 		return nil, false, fmt.Errorf("connect to SQLite database for snapshot: %w", err)
 	}
-	if _, err := db.ExecContext(ctx, "VACUUM INTO ?", snapshotPath); err != nil {
+	if _, err := db.ExecContext(snapshotContext, "VACUUM INTO ?", snapshotPath); err != nil {
 		_ = db.Close()
 		return nil, false, fmt.Errorf("create consistent SQLite snapshot: %w", err)
 	}
@@ -627,6 +738,35 @@ func snapshotSQLite(dataDir string) ([]byte, bool, error) {
 		return nil, false, fmt.Errorf("read SQLite snapshot: %w", err)
 	}
 	return contents, true, nil
+}
+
+func stageAndWriteArchive(tempDir, outputPath string, archive []byte) error {
+	staged, err := os.CreateTemp(tempDir, ".anime-archive-*.tmp")
+	if err != nil {
+		return fmt.Errorf("stage backup archive in %q: %w", tempDir, err)
+	}
+	stagedPath := staged.Name()
+	defer func() { _ = os.Remove(stagedPath) }()
+	if err := staged.Chmod(0600); err != nil {
+		_ = staged.Close()
+		return fmt.Errorf("protect staged backup archive: %w", err)
+	}
+	if _, err := staged.Write(archive); err != nil {
+		_ = staged.Close()
+		return fmt.Errorf("write staged backup archive: %w", err)
+	}
+	if err := staged.Sync(); err != nil {
+		_ = staged.Close()
+		return fmt.Errorf("sync staged backup archive: %w", err)
+	}
+	if err := staged.Close(); err != nil {
+		return fmt.Errorf("close staged backup archive: %w", err)
+	}
+	contents, err := os.ReadFile(stagedPath)
+	if err != nil {
+		return fmt.Errorf("read staged backup archive: %w", err)
+	}
+	return writeAtomic(outputPath, contents)
 }
 
 func tarGzip(files map[string][]byte, manifest []byte) ([]byte, error) {

@@ -2,22 +2,80 @@ package server
 
 import (
 	"bufio"
-	"context"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
 	"net/url"
-	"path/filepath"
+	"os"
 	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/apimgr/anime/src/common/i18n"
-	"github.com/apimgr/anime/src/mode"
 )
+
+type orderedHealthChecks struct {
+	Database  string
+	Cache     string
+	Disk      string
+	Scheduler string
+	Tor       string
+	I2P       string
+	Datasets  map[string]string
+	Order     []string
+}
+
+func (checks orderedHealthChecks) MarshalJSON() ([]byte, error) {
+	var output bytes.Buffer
+	output.WriteByte('{')
+	first := true
+	appendField := func(key string, value string) error {
+		if !first {
+			output.WriteByte(',')
+		}
+		first = false
+		encodedKey, err := json.Marshal(key)
+		if err != nil {
+			return err
+		}
+		encodedValue, err := json.Marshal(value)
+		if err != nil {
+			return err
+		}
+		output.Write(encodedKey)
+		output.WriteByte(':')
+		output.Write(encodedValue)
+		return nil
+	}
+	for _, field := range []struct{ key, value string }{
+		{"database", checks.Database}, {"cache", checks.Cache}, {"disk", checks.Disk}, {"scheduler", checks.Scheduler},
+	} {
+		if err := appendField(field.key, field.value); err != nil {
+			return nil, err
+		}
+	}
+	if checks.Tor != "" {
+		if err := appendField("tor", checks.Tor); err != nil {
+			return nil, err
+		}
+	}
+	if checks.I2P != "" {
+		if err := appendField("i2p", checks.I2P); err != nil {
+			return nil, err
+		}
+	}
+	for _, key := range checks.Order {
+		if err := appendField(key, checks.Datasets[key]); err != nil {
+			return nil, err
+		}
+	}
+	output.WriteByte('}')
+	return output.Bytes(), nil
+}
 
 const defaultTermsContent = `## Acceptance
 
@@ -60,36 +118,36 @@ func (s *Server) handleAllQuotes(w http.ResponseWriter, r *http.Request) {
 
 // handleHealth returns the health status
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	uptime := time.Since(s.startTime)
-	databaseStatus := s.checkDatabase(r)
-	cacheStatus := s.checkCache(r.Context())
-	status, httpStatus := "unhealthy", http.StatusServiceUnavailable
-	if databaseStatus == "ok" {
-		status, httpStatus = "healthy", http.StatusOK
-	}
-	if databaseStatus == "ok" && cacheStatus != "ok" {
-		status = "degraded"
-	}
+	coreChecks := s.cachedCoreHealth()
+	databaseStatus, cacheStatus := coreChecks.database, coreChecks.cache
+	status, httpStatus := healthStatusFromSnapshot(coreChecks)
 	health := struct {
 		Project struct {
 			Name        string `json:"name"`
 			Tagline     string `json:"tagline"`
 			Description string `json:"description"`
 		} `json:"project"`
-		Status    string `json:"status"`
-		Version   string `json:"version"`
-		GoVersion string `json:"go_version"`
-		Build     struct {
+		Status          string             `json:"status"`
+		PendingRestart  *bool              `json:"pending_restart,omitempty"`
+		RestartReasons  []string           `json:"restart_reason,omitempty"`
+		DegradedReasons []string           `json:"degraded_reasons,omitempty"`
+		Maintenance     *healthMaintenance `json:"maintenance,omitempty"`
+		Version         string             `json:"version"`
+		GoVersion       string             `json:"go_version"`
+		Build           struct {
 			Commit string `json:"commit"`
 			Date   string `json:"date"`
 		} `json:"build"`
-		Uptime    string    `json:"uptime"`
-		Mode      string    `json:"mode"`
-		Timestamp time.Time `json:"timestamp"`
-		Features  struct {
+		Uptime     string    `json:"uptime"`
+		Mode       string    `json:"mode"`
+		DBType     string    `json:"db_type"`
+		DBLocality string    `json:"db_locality"`
+		Timestamp  time.Time `json:"timestamp"`
+		Features   struct {
 			Tor struct {
 				Enabled  bool   `json:"enabled"`
 				Running  bool   `json:"running"`
+				State    string `json:"state"`
 				Status   string `json:"status"`
 				Hostname string `json:"hostname"`
 			} `json:"tor"`
@@ -101,86 +159,49 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 				Hostname string `json:"hostname"`
 				Provider string `json:"provider"`
 			} `json:"i2p"`
-			GeoIP bool `json:"geoip"`
+			GeoIP string `json:"geoip"`
+			Cache struct {
+				Fallback bool `json:"fallback"`
+			} `json:"cache"`
 		} `json:"features"`
-		Checks struct {
-			Database   string            `json:"database"`
-			Cache      string            `json:"cache"`
-			Disk       string            `json:"disk"`
-			Tor        string            `json:"tor,omitempty"`
-			I2P        string            `json:"i2p,omitempty"`
-			Scheduler  string            `json:"scheduler"`
-			Blocklists map[string]string `json:"blocklists,omitempty"`
-			CVENVD     string            `json:"cve_nvd,omitempty"`
-			TrivyDB    string            `json:"trivy_db,omitempty"`
-		} `json:"checks"`
-		Stats struct {
+		Checks orderedHealthChecks `json:"checks"`
+		Stats  struct {
 			RequestsTotal int64 `json:"requests_total"`
 			Requests24h   int64 `json:"requests_24h"`
 			ActiveConns   int64 `json:"active_connections"`
-			QuotesTotal   int   `json:"quotes_total"`
 		} `json:"stats"`
-	}{Status: status, Version: Version, GoVersion: runtime.Version(), Uptime: uptime.String(), Mode: string(mode.GetCurrentAppMode()), Timestamp: time.Now().UTC()}
-	health.Project.Name = "Anime Quotes API"
-	health.Project.Tagline = "A public, read-only collection of anime quotes."
-	health.Project.Description = "A full-stack application serving anime quotes from a curated collection through a public read-only API and browser interface."
+	}{Status: status, Version: Version, GoVersion: runtime.Version(), Uptime: coreChecks.uptime, Mode: coreChecks.mode, DBType: coreChecks.databaseType, DBLocality: coreChecks.databaseLocality, Timestamp: coreChecks.timestamp.UTC().Truncate(time.Second)}
+	if coreChecks.pendingRestart {
+		pendingRestart := true
+		health.PendingRestart = &pendingRestart
+		health.RestartReasons = append([]string(nil), coreChecks.restartReasons...)
+	}
+	if status == "degraded" && len(coreChecks.degradedReasons) > 0 {
+		health.DegradedReasons = append([]string(nil), coreChecks.degradedReasons...)
+	}
+	if status == "maintenance" {
+		maintenance := cloneHealthMaintenance(coreChecks.maintenanceInfo)
+		maintenance.Message = i18n.Translate(s.resolvedLanguage(r), maintenance.Message)
+		health.Maintenance = &maintenance
+	}
+	health.Project.Name, health.Project.Tagline, health.Project.Description = s.healthProjectInfo()
 	health.Build.Commit = CommitID
 	health.Build.Date = BuildDate
-	torEnabled, torRunning, torStatus, torHostname, i2pStatus := s.overlayHealth()
-	health.Features.Tor.Enabled, health.Features.Tor.Running, health.Features.Tor.Status, health.Features.Tor.Hostname = torEnabled, torRunning, torStatus, torHostname
-	health.Features.I2P.Enabled, health.Features.I2P.Running = i2pStatus.Enabled, i2pStatus.Running
-	health.Features.I2P.Status, health.Features.I2P.State, health.Features.I2P.Hostname, health.Features.I2P.Provider = i2pStatus.HealthStatus, string(i2pStatus.State), i2pStatus.Hostname, i2pStatus.Provider
-	health.Checks.Database = databaseStatus
-	health.Checks.Cache = cacheStatus
-	health.Checks.Disk = "ok"
-	health.Checks.Tor, health.Checks.I2P = overlayCheck(torStatus), overlayCheck(i2pStatus.HealthStatus)
-	health.Checks.Scheduler = "ok"
-	health.Checks.Blocklists = make(map[string]string)
-	for _, source := range s.blocklistStatuses() {
-		health.Checks.Blocklists["blocklist_"+source.ID] = source.State
-		if source.State == "error" || source.State == "degraded" {
-			health.Status = "degraded"
-			httpStatus = http.StatusOK
-		}
+	health.Features.Tor.Enabled, health.Features.Tor.Running = coreChecks.torEnabled, coreChecks.torRunning
+	health.Features.Tor.State, health.Features.Tor.Status, health.Features.Tor.Hostname = coreChecks.torState, coreChecks.torStatus, coreChecks.torHostname
+	health.Features.I2P.Enabled, health.Features.I2P.Running = coreChecks.i2pEnabled, coreChecks.i2pRunning
+	health.Features.I2P.Status, health.Features.I2P.State, health.Features.I2P.Hostname, health.Features.I2P.Provider = coreChecks.i2pStatus, coreChecks.i2pState, coreChecks.i2pHostname, coreChecks.i2pProvider
+	health.Checks = orderedHealthChecks{
+		Database: databaseStatus, Cache: cacheStatus, Disk: coreChecks.disk, Scheduler: coreChecks.scheduler,
+		Tor: overlayCheck(coreChecks.torStatus), I2P: overlayCheck(coreChecks.i2pStatus),
+		Datasets: coreChecks.datasets, Order: coreChecks.datasetOrder,
 	}
-	health.Checks.CVENVD = datasetHealth(filepath.Join(s.securityDataDir, "cve"), "nvd.json", true)
-	if s.trivyDataEnabled {
-		health.Checks.TrivyDB = datasetHealth(filepath.Join(s.securityDataDir, "trivy"), "trivy.db", false)
-	}
-	if health.Checks.CVENVD != "ok" || (health.Checks.TrivyDB != "" && health.Checks.TrivyDB != "ok") {
-		health.Status = "degraded"
-	}
-	if databaseStatus == "ok" && (torStatus == "unavailable" || i2pStatus.HealthStatus == "unavailable") {
-		health.Status = "degraded"
-		httpStatus = http.StatusOK
-	}
-	if cacheStatus != "ok" && databaseStatus == "ok" {
-		health.Status = "degraded"
-		httpStatus = http.StatusOK
-	}
-	health.Stats.QuotesTotal = s.animeService.GetTotalQuotes()
+	health.Features.GeoIP = "active"
+	health.Features.Cache.Fallback = coreChecks.cacheFallback
+	health.Status = status
 	health.Stats.ActiveConns = s.activeConns.Load()
-	if s.requestStats != nil {
-		health.Stats.RequestsTotal, health.Stats.Requests24h = s.requestStats.snapshot(time.Now())
-	}
+	health.Stats.RequestsTotal, health.Stats.Requests24h = coreChecks.requestsTotal, coreChecks.requests24h
 	writeHealthJSON(w, httpStatus, health)
-}
-
-func (s *Server) checkDatabase(r *http.Request) string {
-	if s.database == nil || s.database.SQL == nil {
-		s.notifyDatabaseError("database connection is unavailable", r)
-		return "error"
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), time.Second)
-	defer cancel()
-	if err := s.database.SQL.PingContext(ctx); err != nil {
-		s.notifyDatabaseError(err.Error(), r)
-		return "error"
-	}
-	s.databaseErrorMu.Lock()
-	s.databaseErrorSince = time.Time{}
-	s.databaseErrorMu.Unlock()
-	return "ok"
 }
 
 func (s *Server) notifyDatabaseError(message string, r *http.Request) {
@@ -244,6 +265,10 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 	homepage, err := buildHomepage(s.resolvedLanguage(r), s.animeService.GetTotalQuotes(), homepageBaseURL(r, s.cfg.Server.BaseURL))
 	if err != nil {
 		http.Error(w, "homepage unavailable", http.StatusInternalServerError)
+		return
+	}
+	if acceptsMediaType(r.Header.Get("Accept"), "application/json") {
+		respondJSON(w, http.StatusOK, homepage)
 		return
 	}
 	data := map[string]interface{}{
@@ -311,60 +336,306 @@ func (s *Server) handleAllQuotesText(w http.ResponseWriter, r *http.Request) {
 
 // handleHealthText returns health status as plain text
 func (s *Server) handleHealthText(w http.ResponseWriter, r *http.Request) {
-	uptime := time.Since(s.startTime)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	databaseStatus := s.checkDatabase(r)
-	cacheStatus := s.checkCache(r.Context())
-	status := "healthy"
-	if databaseStatus != "ok" {
-		status, databaseStatus = "unhealthy", "error"
-		w.WriteHeader(http.StatusServiceUnavailable)
-	} else if cacheStatus != "ok" {
-		status = "degraded"
-	}
-	requestsTotal, requests24h := int64(0), int64(0)
-	if s.requestStats != nil {
-		requestsTotal, requests24h = s.requestStats.snapshot(time.Now())
-	}
-
+	coreChecks := s.cachedCoreHealth()
+	databaseStatus, cacheStatus := coreChecks.database, coreChecks.cache
+	status, httpStatus := healthStatusFromSnapshot(coreChecks)
 	var sb strings.Builder
 	sb.WriteString("project.name: Anime Quotes API\n")
 	sb.WriteString("project.description: A public read-only anime quote collection and browser interface.\n")
 	sb.WriteString("status: " + status + "\n")
+	if status == "degraded" && len(coreChecks.degradedReasons) > 0 {
+		sb.WriteString("degraded_reasons: " + strings.Join(coreChecks.degradedReasons, ", ") + "\n")
+	}
+	if status == "maintenance" {
+		maintenance := cloneHealthMaintenance(coreChecks.maintenanceInfo)
+		sb.WriteString("maintenance.reason: " + maintenance.Reason + "\n")
+		sb.WriteString("maintenance.message: " + i18n.Translate(s.resolvedLanguage(r), maintenance.Message) + "\n")
+		sb.WriteString("maintenance.since: " + maintenance.Since.UTC().Format(time.RFC3339) + "\n")
+		_, _ = fmt.Fprintf(&sb, "maintenance.self_healing.enabled: %t\nmaintenance.self_healing.exhausted: %t\nmaintenance.self_healing.attempts: %d\n", maintenance.SelfHealing.Enabled, maintenance.SelfHealing.Exhausted, maintenance.SelfHealing.Attempts)
+		if maintenance.SelfHealing.LastAttempt == nil {
+			sb.WriteString("maintenance.self_healing.last_attempt: null\n")
+		} else {
+			sb.WriteString("maintenance.self_healing.last_attempt: " + maintenance.SelfHealing.LastAttempt.UTC().Format(time.RFC3339) + "\n")
+		}
+		if maintenance.SelfHealing.NextAttempt == nil {
+			sb.WriteString("maintenance.self_healing.next_attempt: null\n")
+		} else {
+			sb.WriteString("maintenance.self_healing.next_attempt: " + maintenance.SelfHealing.NextAttempt.UTC().Format(time.RFC3339) + "\n")
+		}
+	}
+	if coreChecks.pendingRestart {
+		sb.WriteString("pending_restart: true\n")
+		for _, reason := range coreChecks.restartReasons {
+			sb.WriteString("restart_reason: " + reason + "\n")
+		}
+	}
 	sb.WriteString("version: " + Version + "\n")
 	sb.WriteString("go_version: " + runtime.Version() + "\n")
 	sb.WriteString("build.commit: " + CommitID + "\n")
 	sb.WriteString("build.date: " + BuildDate + "\n")
-	sb.WriteString("uptime: " + uptime.String() + "\n")
-	sb.WriteString("mode: " + string(mode.GetCurrentAppMode()) + "\n")
-	sb.WriteString("timestamp: " + time.Now().UTC().Format(time.RFC3339) + "\n")
-	torEnabled, torRunning, torStatus, torHostname, i2pStatus := s.overlayHealth()
-	sb.WriteString("features.tor.enabled: " + strconv.FormatBool(torEnabled) + "\nfeatures.tor.running: " + strconv.FormatBool(torRunning) + "\nfeatures.tor.status: " + torStatus + "\n")
-	if torRunning {
-		sb.WriteString("features.tor.hostname: " + torHostname + "\n")
+	sb.WriteString("uptime: " + coreChecks.uptime + "\n")
+	sb.WriteString("mode: " + coreChecks.mode + "\n")
+	sb.WriteString("timestamp: " + coreChecks.timestamp.Format(time.RFC3339) + "\n")
+	torFeature := "features.tor: " + coreChecks.torStatus
+	if coreChecks.torRunning && coreChecks.torHostname != "" {
+		torFeature += " " + coreChecks.torHostname
 	}
-	sb.WriteString("features.i2p.enabled: " + strconv.FormatBool(i2pStatus.Enabled) + "\nfeatures.i2p.running: " + strconv.FormatBool(i2pStatus.Running) + "\nfeatures.i2p.state: " + string(i2pStatus.State) + "\nfeatures.i2p.status: " + i2pStatus.HealthStatus + "\n")
-	if i2pStatus.Running {
-		sb.WriteString("features.i2p.hostname: " + i2pStatus.Hostname + "\nfeatures.i2p.provider: " + i2pStatus.Provider + "\n")
+	torFeature += " state=" + coreChecks.torState
+	sb.WriteString(torFeature + "\n")
+	i2pFeature := "features.i2p: " + coreChecks.i2pStatus
+	if coreChecks.i2pRunning && coreChecks.i2pHostname != "" {
+		i2pFeature += " " + coreChecks.i2pHostname
 	}
-	sb.WriteString("features.geoip: " + strconv.FormatBool(bool(s.cfg.Server.GeoIP.Enabled)) + "\n")
-	sb.WriteString("checks.database: " + databaseStatus + "\nchecks.cache: " + cacheStatus + "\nchecks.disk: ok\n")
-	if check := overlayCheck(torStatus); check != "" {
+	i2pFeature += " provider=" + coreChecks.i2pProvider + " state=" + coreChecks.i2pState
+	sb.WriteString(i2pFeature + "\n")
+	sb.WriteString("features.geoip: active\n")
+	sb.WriteString("checks.database: " + databaseStatus + "\nchecks.cache: " + cacheStatus + "\nchecks.disk: " + coreChecks.disk + "\nchecks.scheduler: " + coreChecks.scheduler + "\n")
+	if check := overlayCheck(coreChecks.torStatus); check != "" {
 		sb.WriteString("checks.tor: " + check + "\n")
 	}
-	if check := overlayCheck(i2pStatus.HealthStatus); check != "" {
+	if check := overlayCheck(coreChecks.i2pStatus); check != "" {
 		sb.WriteString("checks.i2p: " + check + "\n")
 	}
-	for _, source := range s.blocklistStatuses() {
-		sb.WriteString("checks.blocklist_" + source.ID + ": " + source.State + "\n")
+	for _, key := range coreChecks.datasetOrder {
+		sb.WriteString("checks." + key + ": " + coreChecks.datasets[key] + "\n")
 	}
-	sb.WriteString("checks.cve_nvd: " + datasetHealth(filepath.Join(s.securityDataDir, "cve"), "nvd.json", true) + "\n")
-	if s.trivyDataEnabled {
-		sb.WriteString("checks.trivy_db: " + datasetHealth(filepath.Join(s.securityDataDir, "trivy"), "trivy.db", false) + "\n")
-	}
-	sb.WriteString("checks.scheduler: ok\n")
-	sb.WriteString("stats.requests_total: " + strconv.FormatInt(requestsTotal, 10) + "\nstats.requests_24h: " + strconv.FormatInt(requests24h, 10) + "\nstats.active_connections: " + strconv.FormatInt(s.activeConns.Load(), 10) + "\nstats.quotes_total: " + strconv.Itoa(s.animeService.GetTotalQuotes()) + "\n")
+	w.WriteHeader(httpStatus)
+	sb.WriteString("stats.requests_total: " + strconv.FormatInt(coreChecks.requestsTotal, 10) + "\nstats.requests_24h: " + strconv.FormatInt(coreChecks.requests24h, 10) + "\nstats.active_connections: " + strconv.FormatInt(s.activeConns.Load(), 10) + "\n")
 	_, _ = w.Write([]byte(sb.String()))
+}
+
+func (s *Server) maintenanceMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.maintenance.Load() || r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions || strings.Contains(r.URL.Path, "/healthz") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		checks := s.cachedCoreHealth()
+		info := checks.maintenanceInfo
+		interval := 30 * time.Second
+		if s.cfg != nil {
+			if configured, err := time.ParseDuration(s.cfg.Server.Maintenance.SelfHealing.RetryInterval); err == nil && configured > 0 {
+				interval = configured
+			}
+		}
+		w.Header().Set("Retry-After", strconv.FormatInt(int64(interval.Seconds()), 10))
+		w.Header().Set("X-Maintenance-Mode", "true")
+		w.Header().Set("X-Maintenance-Reason", info.Reason)
+		if wantsJSON(r) {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"ok": false, "error": "MAINTENANCE", "message": i18n.Translate(s.resolvedLanguage(r), "errors.service_unavailable"), "details": map[string]interface{}{"reason": info.Reason, "self_healing": info.SelfHealing.Enabled}})
+			return
+		}
+		writeFallbackError(w, r, http.StatusServiceUnavailable)
+	})
+}
+
+func plainTextHealthClient(userAgent string) bool {
+	userAgent = strings.ToLower(userAgent)
+	return strings.HasPrefix(userAgent, "curl/") || strings.HasPrefix(userAgent, "wget/") || strings.HasPrefix(userAgent, "httpie/")
+}
+
+func (s *Server) healthProjectInfo() (string, string, string) {
+	name := "Anime Quotes API"
+	tagline := "A public, read-only collection of anime quotes."
+	description := "A full-stack application serving anime quotes from a curated collection through a public read-only API and browser interface."
+	if s.cfg != nil {
+		branding := s.cfg.Server.Branding
+		if value := strings.TrimSpace(branding.Title); value != "" {
+			name = value
+		}
+		if value := strings.TrimSpace(branding.Tagline); value != "" {
+			tagline = value
+		}
+		if value := strings.TrimSpace(branding.Description); value != "" {
+			description = value
+		}
+	}
+	return name, tagline, description
+}
+
+func (s *Server) handleHealthFrontendText(w http.ResponseWriter, r *http.Request) {
+	checks := s.cachedCoreHealth()
+	status, httpStatus := healthStatusFromSnapshot(checks)
+	language := s.resolvedLanguage(r)
+	label := func(key, fallback string) string {
+		translated := i18n.Translate(language, "info.health."+key)
+		if translated == "info.health."+key {
+			return fallback
+		}
+		return translated
+	}
+	value := func(key string) string {
+		translated := i18n.Translate(language, "info.health.states."+key)
+		if translated == "info.health.states."+key {
+			return key
+		}
+		return translated
+	}
+	featureLabel := func(key, fallback string) string {
+		translated := i18n.Translate(language, "health.feature."+key)
+		if translated == "health.feature."+key {
+			return fallback
+		}
+		return translated
+	}
+	var output strings.Builder
+	name, tagline, _ := s.healthProjectInfo()
+	output.WriteString(name + " - " + tagline + "\n\n")
+	_, _ = fmt.Fprintf(&output, "%-22s %s\n", label("status", "Status")+":", value(status))
+	if status == "degraded" && len(checks.degradedReasons) > 0 {
+		output.WriteString(label("degraded_reasons_title", "Degraded reasons") + ":\n")
+		for _, reason := range checks.degradedReasons {
+			output.WriteString("  " + i18n.Translate(language, "health.degraded_reasons."+reason) + "\n")
+		}
+	}
+	_, _ = fmt.Fprintf(&output, "%-22s %s\n", label("version", "Version")+":", Version)
+	_, _ = fmt.Fprintf(&output, "%-22s %s (%s)\n", label("commit", "Build")+":", CommitID, s.humanHealthTimestamp(r, BuildDate, language))
+	_, _ = fmt.Fprintf(&output, "%-22s %s\n", label("go_version", "Go")+":", runtime.Version())
+	_, _ = fmt.Fprintf(&output, "%-22s %s\n", label("uptime", "Uptime")+":", humanHealthUptime(checks.uptime, language))
+	_, _ = fmt.Fprintf(&output, "%-22s %s\n", label("mode", "Mode")+":", checks.mode)
+	_, _ = fmt.Fprintf(&output, "%-22s %s (%s)\n", label("database", "Database")+":", checks.databaseType, checks.databaseLocality)
+	_, _ = fmt.Fprintf(&output, "%-22s %s\n\n", label("timestamp", "Checked")+":", s.humanHealthTimestamp(r, checks.timestamp.Format(time.RFC3339), language))
+	if checks.maintenance {
+		maintenance := checks.maintenanceInfo
+		output.WriteString(value("maintenance") + ": " + i18n.Translate(language, maintenance.Message) + "\n")
+		output.WriteString("  " + label("reason", "Reason") + ": " + maintenance.Reason + "\n")
+		output.WriteString("  " + label("since", "Since") + ": " + s.humanHealthTimestamp(r, maintenance.Since.Format(time.RFC3339), language) + "\n")
+		healingEnabled := i18n.Translate(language, "info.health."+map[bool]string{true: "enabled", false: "disabled"}[maintenance.SelfHealing.Enabled])
+		healingExhausted := i18n.Translate(language, "info.health.states."+map[bool]string{true: "yes", false: "no"}[maintenance.SelfHealing.Exhausted])
+		output.WriteString("  " + label("self_healing", "Self-healing") + ": " + healingEnabled + " · " + label("attempts", "Attempts") + ": " + strconv.Itoa(maintenance.SelfHealing.Attempts) + " · " + label("exhausted", "Limit reached") + ": " + healingExhausted + "\n")
+		if maintenance.SelfHealing.LastAttempt != nil {
+			output.WriteString("  " + label("last_attempt", "Last attempt") + ": " + s.healthTimePointerDisplay(r, maintenance.SelfHealing.LastAttempt, language) + "\n")
+		}
+		if maintenance.SelfHealing.NextAttempt != nil {
+			output.WriteString("  " + label("next_attempt", "Next attempt") + ": " + s.healthTimePointerDisplay(r, maintenance.SelfHealing.NextAttempt, language) + "\n")
+		}
+	}
+	if checks.pendingRestart {
+		output.WriteString(label("restart_required", "Restart required") + "\n")
+		for _, reason := range checks.restartReasons {
+			output.WriteString("  " + reason + "\n")
+		}
+		output.WriteString("\n")
+	}
+	output.WriteString(label("features", "Features") + "\n")
+	tor := checks.torStatus
+	if checks.torRunning && checks.torHostname != "" {
+		tor += " - " + checks.torHostname
+	}
+	_, _ = fmt.Fprintf(&output, "  %-20s %s\n", featureLabel("tor", "Tor")+":", tor)
+	i2p := checks.i2pStatus
+	if checks.i2pRunning && checks.i2pHostname != "" {
+		i2p += " - " + checks.i2pHostname
+	}
+	_, _ = fmt.Fprintf(&output, "  %-20s %s\n", featureLabel("i2p", "I2P")+":", i2p)
+	geoIPLabel := i18n.Translate(language, "health.check.geoip")
+	if geoIPLabel == "health.check.geoip" {
+		geoIPLabel = "GeoIP:"
+	}
+	_, _ = fmt.Fprintf(&output, "  %-20s %s\n\n", geoIPLabel+":", label("geoip_active", "always active"))
+	output.WriteString(label("checks", "Checks") + "\n")
+	for _, row := range healthCoreRows(checks) {
+		_, _ = fmt.Fprintf(&output, "  %-20s %s\n", i18n.Translate(language, row["LabelKey"])+":", value(row["Status"]))
+	}
+	for _, key := range checks.datasetOrder {
+		check := checks.datasets[key]
+		if check == "" {
+			continue
+		}
+		checkLabel := i18n.Translate(language, "health.check."+key)
+		if strings.HasPrefix(key, "blocklist_") {
+			checkLabel = i18n.TranslateFormat(language, "health.check_kind.blocklist", map[string]string{"id": strings.TrimPrefix(key, "blocklist_")})
+		} else if checkLabel == "health.check."+key {
+			checkLabel = i18n.TranslateFormat(language, "health.check.unknown", map[string]string{"key": key})
+		}
+		_, _ = fmt.Fprintf(&output, "  %-20s %s\n", checkLabel+":", value(check))
+	}
+	output.WriteString("\n" + label("statistics", "Statistics") + "\n")
+	_, _ = fmt.Fprintf(&output, "  %-20s %s\n", label("total_requests", "Total requests")+":", formatHealthCount(checks.requestsTotal))
+	_, _ = fmt.Fprintf(&output, "  %-20s %s\n", label("requests_24h", "Requests (24 hours)")+":", formatHealthCount(checks.requests24h))
+	_, _ = fmt.Fprintf(&output, "  %-20s %s\n", label("active_connections", "Active connections")+":", formatHealthCount(s.activeConns.Load()))
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(httpStatus)
+	_, _ = w.Write([]byte(output.String()))
+}
+
+func formatHealthCount(count int64) string {
+	value := strconv.FormatInt(count, 10)
+	for index := len(value) - 3; index > 0; index -= 3 {
+		value = value[:index] + "," + value[index:]
+	}
+	return value
+}
+
+func (s *Server) humanHealthTimestamp(r *http.Request, value, language string) string {
+	parsed, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		return value
+	}
+	return i18n.FormatTimeInZone(parsed, language, s.healthTimeZone(r))
+}
+
+func (s *Server) healthTimeZone(r *http.Request) *time.Location {
+	if r != nil && s.isOverlayRequest(r, "tor") {
+		return time.UTC
+	}
+	zone := strings.TrimSpace(os.Getenv("TZ"))
+	if zone == "" {
+		zone = "America/New_York"
+	}
+	location, err := time.LoadLocation(zone)
+	if err != nil {
+		return time.UTC
+	}
+	return location
+}
+
+func (s *Server) healthTimePointerDisplay(r *http.Request, value *time.Time, language string) string {
+	if value == nil {
+		return ""
+	}
+	return i18n.FormatTimeInZone(*value, language, s.healthTimeZone(r))
+}
+
+func humanHealthUptime(value, language string) string {
+	duration, err := time.ParseDuration(value)
+	if err != nil || duration < 0 {
+		return value
+	}
+	units := []struct {
+		length time.Duration
+		name   string
+	}{{24 * time.Hour, "day"}, {time.Hour, "hour"}, {time.Minute, "minute"}, {time.Second, "second"}}
+	var parts []string
+	for _, unit := range units {
+		count := duration / unit.length
+		duration %= unit.length
+		if count > 0 {
+			key := "info.health.duration." + unit.name + "s"
+			if count == 1 {
+				key = "info.health.duration." + unit.name
+			}
+			unitLabel := i18n.Translate(language, key)
+			if unitLabel == key {
+				unitLabel = unit.name + "s"
+				if count == 1 {
+					unitLabel = unit.name
+				}
+			}
+			parts = append(parts, fmt.Sprintf("%d %s", count, unitLabel))
+		}
+	}
+	if len(parts) == 0 {
+		zeroUnit := i18n.Translate(language, "info.health.duration.seconds")
+		if zeroUnit == "info.health.duration.seconds" {
+			zeroUnit = "seconds"
+		}
+		return "0 " + zeroUnit
+	}
+	return strings.Join(parts, " ")
 }
 
 func overlayCheck(status string) string {
@@ -597,7 +868,16 @@ func (s *Server) handleInfoPage(w http.ResponseWriter, r *http.Request) {
 		"Pages": registeredServerPages("help", s.resolvedLanguage(r)),
 	}
 	torEnabled, torRunning, torStatus, torHostname, i2pStatus := s.overlayHealth()
+	torLifecycle := normalizedTorState(torStatus)
+	torStatus = normalizedTorStatus(torEnabled, torRunning, torStatus)
+	if s.cfg == nil || !s.cfg.Server.Tor.Expose {
+		torHostname = ""
+	}
+	if s.cfg == nil || !s.cfg.Server.I2P.Expose {
+		i2pStatus.Hostname = ""
+	}
 	data["TorEnabled"], data["TorRunning"], data["TorStatus"], data["TorHostname"] = torEnabled, torRunning, torStatus, torHostname
+	data["TorState"] = torLifecycle
 	data["I2PStatus"], data["I2PEnabled"], data["I2PRunning"], data["I2PHostname"], data["I2PProvider"] = i2pStatus.HealthStatus, i2pStatus.Enabled, i2pStatus.Running, i2pStatus.Hostname, i2pStatus.Provider
 	if strings.TrimPrefix(r.URL.Path, "/server/") == "privacy" {
 		privacy := s.cfg.Server.Privacy
@@ -660,10 +940,16 @@ func (s *Server) handleInfoJSON(w http.ResponseWriter, r *http.Request) {
 		"/api/v1/server/terms":   defaultTermsContent,
 	}
 	_, torRunning, _, torHostname, i2pStatus := s.overlayHealth()
-	if torRunning {
+	if s.cfg == nil || !s.cfg.Server.Tor.Expose {
+		torHostname = ""
+	}
+	if s.cfg == nil || !s.cfg.Server.I2P.Expose {
+		i2pStatus.Hostname = ""
+	}
+	if torRunning && torHostname != "" {
 		content["/api/v1/server/help"] += " Tor access is available at http://" + torHostname + "."
 	}
-	if i2pStatus.Running {
+	if i2pStatus.Running && i2pStatus.Hostname != "" {
 		content["/api/v1/server/help"] += " I2P access is available at http://" + i2pStatus.Hostname + "."
 	}
 	value, ok := content[r.URL.Path]
@@ -718,9 +1004,60 @@ func (s *Server) handleDPOJSON(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// writeProblem returns a compact RFC 7807 error response for invalid API input.
+// writeProblem writes the canonical API error envelope.
 func writeProblem(w http.ResponseWriter, status int, detail string) {
-	w.Header().Set("Content-Type", "application/problem+json; charset=utf-8")
+	code := errorCodeForStatus(status)
+	message := http.StatusText(status)
+	if message == "" {
+		message = "Request failed"
+	}
+	if detail != "" {
+		message = detail
+	}
+	writeAPIError(w, status, code, message, nil)
+}
+
+func errorCodeForStatus(status int) string {
+	switch status {
+	case http.StatusBadRequest:
+		return "BAD_REQUEST"
+	case http.StatusUnauthorized:
+		return "UNAUTHORIZED"
+	case http.StatusForbidden:
+		return "FORBIDDEN"
+	case http.StatusNotFound:
+		return "NOT_FOUND"
+	case http.StatusMethodNotAllowed:
+		return "METHOD_NOT_ALLOWED"
+	case http.StatusConflict:
+		return "CONFLICT"
+	case http.StatusRequestTimeout:
+		return "REQUEST_TIMEOUT"
+	case http.StatusRequestEntityTooLarge:
+		return "PAYLOAD_TOO_LARGE"
+	case http.StatusUnsupportedMediaType:
+		return "UNSUPPORTED_MEDIA_TYPE"
+	case http.StatusUnprocessableEntity:
+		return "VALIDATION_FAILED"
+	case http.StatusTooManyRequests:
+		return "RATE_LIMITED"
+	case http.StatusBadGateway:
+		return "BAD_GATEWAY"
+	case http.StatusServiceUnavailable:
+		return "MAINTENANCE"
+	case http.StatusGatewayTimeout:
+		return "GATEWAY_TIMEOUT"
+	default:
+		return "SERVER_ERROR"
+	}
+}
+
+func writeAPIError(w http.ResponseWriter, status int, code, message string, details map[string]interface{}) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{"type": "about:blank", "title": http.StatusText(status), "status": status, "detail": detail})
+	body := map[string]interface{}{"ok": false, "error": code, "message": message}
+	if len(details) > 0 {
+		body["details"] = details
+	}
+	_ = json.NewEncoder(w).Encode(body)
 }

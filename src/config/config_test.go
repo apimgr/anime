@@ -18,6 +18,105 @@ func resetConfigState(t *testing.T) {
 	mu.Unlock()
 }
 
+func TestLoadMergedValuesReportsUnreadableSecrets(t *testing.T) {
+	dir := t.TempDir()
+	mainPath := filepath.Join(dir, "server.yml")
+	if err := os.WriteFile(mainPath, []byte("server:\n  port: '8080'\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "secrets.yml"), []byte("server: [invalid\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, reasons := loadMergedValues(mainPath)
+	if len(reasons) != 1 || reasons[0] != "secrets_unreadable" {
+		t.Fatalf("degraded reasons = %#v, want secrets_unreadable", reasons)
+	}
+}
+
+func TestLegacyDNSProviderAliasesConflictAcrossFilesAndArePreserved(t *testing.T) {
+	dir := t.TempDir()
+	mainPath := filepath.Join(dir, "server.yml")
+	dropDir := filepath.Join(dir, "server.d")
+	if err := os.MkdirAll(dropDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	mainContent := "server:\n  ssl:\n    dns01:\n      provider: cloudflare\n"
+	dropContent := "server:\n  ssl:\n    letsencrypt:\n      provider: route53\n"
+	dropPath := filepath.Join(dropDir, "ssl.yml")
+	if err := os.WriteFile(mainPath, []byte(mainContent), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dropPath, []byte(dropContent), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, reasons := loadMergedValues(mainPath)
+	if len(reasons) != 1 || reasons[0] != "config_conflict" {
+		t.Fatalf("degraded reasons = %#v, want config_conflict", reasons)
+	}
+	for path, want := range map[string]string{mainPath: mainContent, dropPath: dropContent} {
+		content, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(content) != want {
+			t.Fatalf("conflicting source %s changed: %s", filepath.Base(path), content)
+		}
+		backup, err := os.ReadFile(path + ".bak")
+		if err != nil || string(backup) != want {
+			t.Fatalf("conflicting backup for %s = %q, %v; want source bytes", filepath.Base(path), backup, err)
+		}
+	}
+}
+
+func TestLegacyDNSProviderAliasesMigrateEquallyAcrossFiles(t *testing.T) {
+	dir := t.TempDir()
+	mainPath := filepath.Join(dir, "server.yml")
+	dropDir := filepath.Join(dir, "server.d")
+	if err := os.MkdirAll(dropDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	mainContent := "server:\n  ssl:\n    dns01:\n      provider: cloudflare\n"
+	dropContent := "server:\n  ssl:\n    letsencrypt:\n      provider: cloudflare\n"
+	dropPath := filepath.Join(dropDir, "ssl.yml")
+	if err := os.WriteFile(mainPath, []byte(mainContent), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dropPath, []byte(dropContent), 0600); err != nil {
+		t.Fatal(err)
+	}
+	values, _, reasons := loadMergedValues(mainPath)
+	if len(reasons) != 0 {
+		t.Fatalf("unexpected degraded reasons: %#v", reasons)
+	}
+	server, _ := values["server"].(map[string]interface{})
+	ssl, _ := server["ssl"].(map[string]interface{})
+	letsencrypt, _ := ssl["letsencrypt"].(map[string]interface{})
+	if letsencrypt["dns_provider"] != "cloudflare" {
+		t.Fatalf("canonical provider = %#v, want cloudflare", letsencrypt["dns_provider"])
+	}
+	for _, path := range []string{mainPath, dropPath} {
+		content, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var migrated map[string]interface{}
+		if err := yaml.Unmarshal(content, &migrated); err != nil {
+			t.Fatal(err)
+		}
+		server, _ := migrated["server"].(map[string]interface{})
+		ssl, _ := server["ssl"].(map[string]interface{})
+		letsencrypt, _ := ssl["letsencrypt"].(map[string]interface{})
+		_, hasDNS01 := ssl["dns01"]
+		_, hasLegacyProvider := letsencrypt["provider"]
+		if hasDNS01 || hasLegacyProvider || letsencrypt["dns_provider"] != "cloudflare" {
+			t.Fatalf("legacy provider was not rewritten in %s: %s", filepath.Base(path), content)
+		}
+		if _, err := os.Stat(path + ".bak"); err != nil {
+			t.Fatalf("missing migration backup for %s: %v", filepath.Base(path), err)
+		}
+	}
+}
+
 func TestBrandingContentAcceptsPlainAndLocalizedBodies(t *testing.T) {
 	var branding struct {
 		Content map[string]BrandingPageContent `yaml:"content"`
@@ -77,6 +176,112 @@ func TestDefaultContactAntispamPolicy(t *testing.T) {
 	policy := DefaultConfig().Server.Pages.Contact.Antispam
 	if !bool(policy.Honeypot) || policy.MinFillSeconds != 3 || policy.MaxAgeSeconds != 43200 || policy.PerIP != 5 || policy.PerEmail != 3 || policy.Global != 60 || policy.Window != "1h" || policy.MaxLinks != 10 || !bool(policy.RejectMarkup) || policy.Strikes != 3 || policy.BanHours != 24 || policy.ReviewMinSeconds != 2 || policy.ReviewMaxSeconds != 900 || policy.DuplicateWindowHours != 24 {
 		t.Fatalf("unexpected contact antispam defaults: %#v", policy)
+	}
+}
+
+func TestDefaultWebUINotificationDurations(t *testing.T) {
+	settings := DefaultConfig().Notify.WebUI
+	if settings.Position != "top-right" || settings.Duration != 3 || settings.WarningDuration != 5 {
+		t.Fatalf("unexpected web UI notification defaults: %+v", settings)
+	}
+}
+
+func TestCanonicalConfigUsesWebAndNotifySections(t *testing.T) {
+	content := generateConfigYAML(DefaultConfig())
+	for _, expected := range []string{
+		"\nnotify:\n  email:\n",
+		"smtp_host:",
+		"events_startup:",
+		"  disk_low:\n",
+		"\nweb:\n  ui:\n",
+		"    accent: \"\"",
+		"  announcements:\n",
+		"  robots:\n",
+		"  llms:\n",
+		"  security:\n",
+	} {
+		if !strings.Contains(content, expected) {
+			t.Errorf("generated config is missing canonical section %q", expected)
+		}
+	}
+	for _, legacy := range []string{"\nweb-ui:\n", "\nweb-robots:\n", "\nweb-security:\n", "\n  notifications:\n    email:\n", "\nweb-llms:\n"} {
+		if strings.Contains(content, legacy) {
+			t.Errorf("generated config still contains legacy section %q", legacy)
+		}
+	}
+}
+
+func TestLoadCanonicalWebAndNotifyConfig(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yml")
+	content := `notify:
+  email:
+    smtp_host: mail.example.test
+    smtp_port: 2525
+    smtp_tls: starttls
+    from_name: Anime
+    from_email: anime@example.test
+    events_startup: true
+  disk_low:
+    enabled: false
+    threshold_percent: 88
+    repeat: 12h
+  webui:
+    position: bottom-left
+    duration: 4
+web:
+  ui:
+    theme: light
+    accent: "#ff79c6"
+  announcements:
+    enabled: true
+    messages:
+      - id: maintenance
+        type: warning
+        title: Maintenance
+        message: Scheduled maintenance
+        dismissible: true
+  robots:
+    allow: ["/"]
+  llms:
+    include_endpoints: false
+    include_schemas: true
+    custom_sections: ["Custom"]
+  security:
+    cors: "*"
+`
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatalf("write canonical config: %v", err)
+	}
+	cfg, err := LoadFile(path)
+	if err != nil {
+		t.Fatalf("load canonical config: %v", err)
+	}
+	if cfg.Server.Notifications.Email.SMTP.Host != "mail.example.test" || cfg.Server.Notifications.Email.SMTP.Port != 2525 || cfg.Server.Notifications.Email.SMTP.TLS != "starttls" || cfg.Server.Notifications.Email.From.Name != "Anime" || cfg.Server.Notifications.Email.From.Email != "anime@example.test" || !cfg.Server.Notifications.Email.Events["startup"] {
+		t.Fatalf("canonical notify.email values were not applied: %+v", cfg.Server.Notifications.Email)
+	}
+	if bool(cfg.Server.Notifications.DiskLow.Enabled) || cfg.Server.Notifications.DiskLow.ThresholdPercent != 88 || cfg.Server.Notifications.DiskLow.Repeat != "12h" {
+		t.Fatalf("canonical notify.disk_low values were not applied: %+v", cfg.Server.Notifications.DiskLow)
+	}
+	if cfg.Notify.WebUI.Position != "bottom-left" || cfg.Notify.WebUI.Duration != 4 || cfg.WebUI.Theme != "light" || cfg.WebUI.Accent != "#ff79c6" {
+		t.Fatalf("canonical web.ui or notify.webui values were not applied: web=%+v notify=%+v", cfg.WebUI, cfg.Notify.WebUI)
+	}
+	if !bool(cfg.WebUI.Notifications.Enabled) || len(cfg.WebUI.Notifications.Announcements) != 1 || cfg.WebUI.Notifications.Announcements[0].ID != "maintenance" || cfg.WebUI.Notifications.Announcements[0].Message != "Scheduled maintenance" || !bool(cfg.WebUI.Notifications.Announcements[0].Dismissible) || cfg.WebRobots.Allow[0] != "/" || cfg.WebLLMS.IncludeEndpoints || !cfg.WebLLMS.IncludeSchemas || cfg.WebLLMS.CustomSections[0] != "Custom" || cfg.WebSecurity.CORS != "*" {
+		t.Fatalf("canonical web sections were not applied: ui=%+v robots=%+v llms=%+v security=%+v", cfg.WebUI, cfg.WebRobots, cfg.WebLLMS, cfg.WebSecurity)
+	}
+}
+
+func TestAccentValidationUsesBuiltInForInvalidValues(t *testing.T) {
+	if !validAccentColor("#ff79c6") || validAccentColor("pink") || validAccentColor("#xyzxyz") {
+		t.Fatal("accent validator accepted an invalid color or rejected a valid #RRGGBB value")
+	}
+	cfg := DefaultConfig()
+	cfg.WebUI.Accent = "pink"
+	if err := validateServerConfig(cfg); err != nil {
+		t.Fatalf("validate default config: %v", err)
+	}
+	if cfg.WebUI.Accent != "" {
+		t.Fatalf("invalid accent did not fall back to the built-in palette: %q", cfg.WebUI.Accent)
 	}
 }
 
@@ -232,6 +437,19 @@ func TestMigrateYmlToYamlMigratesFromSibling(t *testing.T) {
 
 func TestDefaultConfig(t *testing.T) {
 	cfg := DefaultConfig()
+	if cfg.Server.Tor.Expose {
+		t.Fatal("Tor hostname exposure must be disabled by default")
+	}
+	if cfg.Server.I2P.Expose {
+		t.Fatal("I2P hostname exposure must be disabled by default")
+	}
+	if cfg.Server.GeoIP.UnknownBehavior != "allow" || cfg.Server.GeoIP.TorBehavior != "allow" {
+		t.Fatalf("GeoIP unknown/Tor behavior defaults = %q/%q, want allow/allow", cfg.Server.GeoIP.UnknownBehavior, cfg.Server.GeoIP.TorBehavior)
+	}
+	healthProbe := cfg.Server.Scheduler.Tasks["health_probe"]
+	if healthProbe.Schedule != "@every 30s" || healthProbe.Enabled == nil || !*healthProbe.Enabled {
+		t.Fatalf("health probe defaults = %#v, want enabled every 30 seconds", healthProbe)
+	}
 
 	if cfg.Server.Address != "[::]" {
 		t.Errorf("expected default address [::], got %q", cfg.Server.Address)
@@ -256,6 +474,16 @@ func TestDefaultConfig(t *testing.T) {
 	}
 	if cfg.WebSecurity.CORS != "*" {
 		t.Errorf("expected default CORS *, got %q", cfg.WebSecurity.CORS)
+	}
+}
+
+func TestValidateGeoIPBehavior(t *testing.T) {
+	for _, test := range []struct{ input, want string }{
+		{"", "allow"}, {"allow", "allow"}, {"ALLOW", "allow"}, {"block", "block"}, {"invalid", "allow"},
+	} {
+		if got := validateGeoIPBehavior(test.input, "server.geoip.unknown_behavior"); got != test.want {
+			t.Errorf("validateGeoIPBehavior(%q) = %q, want %q", test.input, got, test.want)
+		}
 	}
 }
 
@@ -298,6 +526,56 @@ func TestLoadLegacyUpdateChannel(t *testing.T) {
 	}
 	if strings.Contains(string(content), "update_branch:") || !strings.Contains(string(content), "branch: \"daily\"") {
 		t.Fatalf("canonical update channel not written: %s", content)
+	}
+}
+
+func TestLoadRemovesLegacyGeoIPEnabledSetting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.yml")
+	input := "server:\n  port: \"5555\"\n  geoip:\n    enabled: false\n    deny_countries: []\n"
+	if err := os.WriteFile(path, []byte(input), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadFile(path); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var values map[string]interface{}
+	if err := yaml.Unmarshal(content, &values); err != nil {
+		t.Fatalf("decode migrated config: %v", err)
+	}
+	server, _ := values["server"].(map[string]interface{})
+	geoip, _ := server["geoip"].(map[string]interface{})
+	if _, exists := geoip["enabled"]; exists {
+		t.Fatalf("legacy GeoIP enabled key remains in migrated config: %s", content)
+	}
+}
+
+func TestLoadRemovesLegacyGeoIPEnabledFromDropin(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.yml")
+	dropinDir := filepath.Join(dir, "server.d")
+	if err := os.MkdirAll(dropinDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("server:\n  port: \"5555\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	dropinPath := filepath.Join(dropinDir, "security.yml")
+	if err := os.WriteFile(dropinPath, []byte("server:\n  geoip:\n    enabled: false\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadFile(path); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(dropinPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(content), "enabled:") {
+		t.Fatalf("legacy GeoIP setting remains in the source drop-in: %s", content)
 	}
 }
 

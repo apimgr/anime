@@ -16,11 +16,13 @@ COMMIT_ID := $(shell git rev-parse --short=7 HEAD 2>/dev/null || echo N/A)
 BUILD_EPOCH := $(shell date -u +%s)
 BUILD_DATE := $(shell date -u -d @$(BUILD_EPOCH) +"%Y-%m-%dT%H:%M:%SZ")
 OFFICIAL_SITE := $(shell if [ -f site.txt ]; then cat site.txt; else echo "$${OFFICIAL_SITE:-}"; fi)
-BINDIR := binaries
-RELDIR := releases
+PROJECT_TMP_DIR ?= $(if $(TMPDIR),$(TMPDIR),$(HOME)/.local/tmp)/$(PROJECT_ORG)/$(INTERNAL_NAME)
+BINDIR := $(PROJECT_TMP_DIR)/go/bin
+RELDIR := $(PROJECT_TMP_DIR)/go/release
 PLATFORMS ?= linux/amd64,linux/arm64,darwin/amd64,darwin/arm64,windows/amd64,windows/arm64,freebsd/amd64,freebsd/arm64
-GO_CACHE ?= $(HOME)/go/pkg/mod
-GO_BUILD ?= $(HOME)/.cache/go-build/$(PROJECT_NAME)
+GO_CACHE ?= $(PROJECT_TMP_DIR)/go/mod
+GO_BUILD ?= $(PROJECT_TMP_DIR)/go/build
+export PROJECT_TMP_DIR GO_CACHE GO_BUILD
 DOCKER_MEM ?= 8g
 DOCKER_CPUS ?= 2
 DOCKER_TIMEOUT ?= 3600
@@ -34,7 +36,7 @@ GO_DOCKER_RUN := timeout -k 30 $(DOCKER_TIMEOUT) docker run --rm --no-healthchec
 	--name $(PROJECT_NAME)-$$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8) \
 	--memory=$(DOCKER_MEM) --cpus=$(DOCKER_CPUS) --cpu-shares=256 \
 	-v "$(CURDIR):/app" -v "$(GO_CACHE):/usr/local/share/go/pkg/mod" \
-	-v "$(GO_BUILD):/usr/local/share/go/cache" -w /app \
+	-v "$(GO_BUILD):/usr/local/share/go/cache" -v "$(PROJECT_TMP_DIR):$(PROJECT_TMP_DIR)" -w /app \
 	-e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false
 GO_DOCKER := $(GO_DOCKER_RUN) casjaysdev/go:latest
 
@@ -55,7 +57,7 @@ build: clean
 
 release:
 	@mkdir -p "$(RELDIR)" "$(GO_CACHE)" "$(GO_BUILD)"
-	@rm -rf "$(RELDIR)"/*
+	@if [ -d "$(RELDIR)" ]; then rm -r -- "$(RELDIR)"; fi; mkdir -p "$(RELDIR)"
 	@$(GO_DOCKER_RUN) -e BUILD_LDFLAGS="$(LDFLAGS)" -e CLIENT_BUILD_LDFLAGS="$(CLIENT_LDFLAGS)" casjaysdev/go:latest sh -c ' \
 		set -e; go mod tidy; go mod download; go generate ./src/swagger ./src/graphql; \
 		for platform in $$(echo "$(PLATFORMS)" | tr "," " "); do \
@@ -64,9 +66,9 @@ release:
 			GOOS=$$os GOARCH=$$arch go build -buildvcs=false -trimpath -ldflags "$$CLIENT_BUILD_LDFLAGS" -o $(RELDIR)/$(PROJECT_NAME)-cli-$$os-$$arch$$ext ./src/client; \
 		done'
 	@echo "$(VERSION)" > "$(RELDIR)/version.txt"
-	@mkdir -p "$${TMPDIR:-/tmp}/$(PROJECT_ORG)"
-	@archive_list=$$(mktemp "$${TMPDIR:-/tmp}/$(PROJECT_ORG)/$(INTERNAL_NAME)-XXXXXX"); \
-		trap 'rm -f "$$archive_list"' EXIT; \
+	@mkdir -p "$(PROJECT_TMP_DIR)/runs"
+	@archive_list=$$(mktemp "$(PROJECT_TMP_DIR)/runs/$(INTERNAL_NAME)-XXXXXX"); \
+		trap 'rm -- "$$archive_list"' EXIT; \
 		git ls-files --cached --others --exclude-standard -z > "$$archive_list"; \
 		tar --ignore-failed-read --exclude='.git' --exclude='.github' --exclude='.gitea' --exclude='.forgejo' --exclude='binaries' --exclude='releases' --exclude='*.tar.gz' --null --files-from="$$archive_list" -czf "$(RELDIR)/$(PROJECT_NAME)-$(VERSION)-source.tar.gz"
 	@cd "$(RELDIR)" && files="$$(ls)" && sha256sum $$files > sha256.txt && sha512sum $$files > sha512.txt
@@ -79,11 +81,10 @@ docker:
 	@tests/image_check.sh "$(REGISTRY):$(VERSION)"
 
 test:
-	@mkdir -p "$(GO_CACHE)" "$(GO_BUILD)" "$${TMPDIR:-/tmp}/$(PROJECT_ORG)"
+	@mkdir -p "$(GO_CACHE)" "$(GO_BUILD)" "$(PROJECT_TMP_DIR)/runs"
 	@$(GO_DOCKER) sh -c ' \
-		set -e; mkdir -p "$${TMPDIR:-/tmp}/$(PROJECT_ORG)"; \
-		covdir=$$(mktemp -d "$${TMPDIR:-/tmp}/$(PROJECT_ORG)/$(INTERNAL_NAME)-XXXXXX"); \
-		trap "rm -rf $$covdir" EXIT; export TMPDIR="$$covdir"; \
+		set -e; covdir=$$(mktemp -d "$(PROJECT_TMP_DIR)/runs/$(INTERNAL_NAME)-XXXXXX"); \
+		trap "rm -r -- $$covdir" EXIT; export TMPDIR="$$covdir"; \
 		go mod download && go generate ./src/swagger ./src/graphql && go vet ./... && staticcheck ./... && GOMEMLIMIT=4GiB govulncheck ./... && \
 		if ls tests/*.sh >/dev/null 2>&1; then shellcheck tests/*.sh && shfmt -d -i 2 -ci tests/*.sh; fi && \
 		mkdir -p "$$covdir/data" && TMPDIR="$$covdir" go test -timeout 30m -cover ./... -args -test.gocoverdir="$$covdir/data" && \
@@ -93,7 +94,7 @@ test:
 	@./tests/run_tests.sh
 
 clean:
-	@rm -rf "$(BINDIR)" "$(RELDIR)"
+	@if [ -d "$(BINDIR)" ]; then rm -r -- "$(BINDIR)"; fi; if [ -d "$(RELDIR)" ]; then rm -r -- "$(RELDIR)"; fi
 
 help:
 	@echo "Targets:"

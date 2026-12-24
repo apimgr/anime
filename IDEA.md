@@ -115,7 +115,7 @@ Owner-token lookup, expiry, and revocation must not expose whether an owner or t
 
 ### API routes
 
-Public quote and informational data routes are read-only. Owner-token issuance and management use the API routes below; MCP requires an API Bearer token. Browser preferences update only the caller's cookies and never change server configuration or quote data. JSON success responses use the `ok`/`data` envelope except health and JSON-RPC endpoints, which follow their documented formats. Invalid input returns the API's RFC 7807 problem response.
+Public quote and informational data routes are read-only. Owner-token issuance and management use the API routes below; MCP requires an API Bearer token. Browser preferences update only the caller's cookies and never change server configuration or quote data. JSON success responses use the `ok`/`data` envelope except health and JSON-RPC endpoints, which follow their documented formats. API errors use `{ "ok": false, "error": "ERROR_CODE", "message": "..." }` with optional structured `details`; the HTTP status carries the status code.
 
 | Method | Path | Auth | Purpose and request/response |
 |--------|------|------|-------------------------------|

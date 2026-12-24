@@ -27,9 +27,10 @@ import (
 )
 
 var (
-	Version    = "dev"
-	CommitID   = "unknown"
-	BuildEpoch = "0"
+	Version      = "dev"
+	CommitID     = "unknown"
+	BuildEpoch   = "0"
+	OfficialSite = ""
 )
 
 const projectName = "anime"
@@ -46,6 +47,9 @@ func run(args []string, out, errOut io.Writer) (runErr error) {
 	fs := flag.NewFlagSet(filepath.Base(os.Args[0]), flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	serverURL := fs.String("server", "", cliText(preLanguage, "flag_server"))
+	if strings.TrimSpace(OfficialSite) != "" {
+		fs.Lookup("server").Usage += " (default: " + strings.TrimSpace(OfficialSite) + ")"
+	}
 	tokenFlag := fs.String("token", "", cliText(preLanguage, "flag_token"))
 	tokenFileFlag := fs.String("token-file", "", cliText(preLanguage, "flag_token_file"))
 	configName := fs.String("config", "", cliText(preLanguage, "flag_config"))
@@ -153,32 +157,64 @@ func run(args []string, out, errOut io.Writer) (runErr error) {
 	if *color != "auto" && *color != "yes" && *color != "no" {
 		return cliError(*lang, "color_option", nil)
 	}
-	if *serverURL == "" {
-		*serverURL = os.Getenv("ANIME_SERVER_PRIMARY")
+	serverFlagSet := flagSet["server"] && *serverURL != ""
+	serverEnv := strings.TrimSpace(os.Getenv("ANIME_SERVER_PRIMARY"))
+	domainEnv := strings.TrimSpace(os.Getenv("DOMAIN"))
+	configServer := strings.TrimSpace(settings.Server.Primary)
+	resolvedURL := ""
+	configServerValid := false
+	wizardUsed := false
+	triedURLs := make([]string, 0, 2)
+	if serverFlagSet {
+		resolvedURL = *serverURL
+		if err := testServerConnection(resolvedURL, *lang); err != nil {
+			return serverResolutionError(resolvedURL, err)
+		}
+	} else if serverEnv != "" {
+		resolvedURL = serverEnv
+		if err := testServerConnection(resolvedURL, *lang); err != nil {
+			return serverResolutionError(resolvedURL, err)
+		}
+	} else if domainEnv != "" {
+		resolvedURL = domainServerURL(domainEnv, os.Getenv("PORT"))
+		if err := testServerConnection(resolvedURL, *lang); err != nil {
+			return serverResolutionError(resolvedURL, err)
+		}
+	} else if configServer != "" {
+		triedURLs = append(triedURLs, safeServerAddress(configServer))
+		if err := testServerConnection(configServer, *lang); err == nil {
+			resolvedURL, configServerValid = configServer, true
+		}
 	}
-	if *serverURL == "" {
-		*serverURL = settings.Server.Primary
+	if resolvedURL == "" && strings.TrimSpace(OfficialSite) != "" {
+		officialSite := strings.TrimSpace(OfficialSite)
+		triedURLs = append(triedURLs, safeServerAddress(officialSite))
+		if err := testServerConnection(officialSite, *lang); err == nil {
+			resolvedURL = officialSite
+		}
 	}
-	if *serverURL == "" {
-		if fs.NArg() == 0 && isTerminal() {
+	if resolvedURL == "" {
+		if isTerminal() {
 			configuredURL, promptErr := promptForServerURL(os.Stdin, out, *lang)
 			if promptErr != nil {
 				return promptErr
 			}
-			*serverURL = configuredURL
-			settings.Server.Primary = configuredURL
-			if err := saveCLIConfigAt(settings, *configName, *lang); err != nil {
-				return err
-			}
+			resolvedURL = configuredURL
+			wizardUsed = true
 		} else {
-			return cliError(*lang, "server_required", nil)
+			requiredErr := cliError(*lang, "server_required", nil)
+			if len(triedURLs) > 0 {
+				return fmt.Errorf("%s: %w", strings.Join(triedURLs, ", "), requiredErr)
+			}
+			return requiredErr
 		}
 	}
+	*serverURL = resolvedURL
 	base, err := url.Parse(*serverURL)
 	if err != nil || (base.Scheme != "https" && base.Scheme != "http") || base.Host == "" || base.User != nil || base.Fragment != "" {
 		return cliError(*lang, "server_url", nil)
 	}
-	if settings.Server.Primary == "" && (*serverURL != "") {
+	if (serverFlagSet || wizardUsed) && !configServerValid && (configServer == "" || testServerConnection(configServer, *lang) != nil) {
 		settings.Server.Primary = *serverURL
 		if err := saveCLIConfigAt(settings, *configName, *lang); err != nil {
 			return err

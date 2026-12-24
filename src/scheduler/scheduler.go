@@ -23,6 +23,8 @@ type Task struct {
 	Schedule    string
 	Interval    time.Duration
 	Func        func() error
+	ContextFunc func(context.Context) error
+	Timeout     time.Duration
 	LastRun     time.Time
 	NextRun     time.Time
 	Enabled     bool
@@ -43,6 +45,7 @@ type TaskSettings struct {
 	Enabled     *bool
 	RetryOnFail bool
 	RetryDelay  time.Duration
+	Timeout     time.Duration
 }
 
 // Scheduler manages periodic tasks
@@ -83,6 +86,7 @@ func (s *Scheduler) AddTaskWithRetry(name string, interval time.Duration, retryO
 		Schedule:    "@every " + interval.String(),
 		Interval:    interval,
 		Func:        fn,
+		Timeout:     DefaultTaskTimeout(interval),
 		NextRun:     time.Now().Add(interval),
 		Enabled:     true,
 		retryOnFail: retryOnFail,
@@ -113,6 +117,36 @@ func (s *Scheduler) AddTaskWithSchedule(name, schedule string, interval time.Dur
 		return
 	}
 	s.mu.Unlock()
+}
+
+// AddContextTaskWithSchedule registers a task that receives the scheduler deadline context.
+func (s *Scheduler) AddContextTaskWithSchedule(name, schedule string, interval, timeout time.Duration, retryOnFail bool, retryDelay time.Duration, fn func(context.Context) error) {
+	s.AddTaskWithSchedule(name, schedule, interval, retryOnFail, retryDelay, nil)
+	s.mu.Lock()
+	if task := s.tasks[name]; task != nil {
+		task.Func = nil
+		task.ContextFunc = fn
+		if timeout <= 0 {
+			timeout = DefaultTaskTimeout(interval)
+		}
+		task.Timeout = timeout
+	}
+	s.mu.Unlock()
+}
+
+// DefaultTaskTimeout returns the smaller of one hour and half the task interval.
+func DefaultTaskTimeout(interval time.Duration) time.Duration {
+	if interval <= 0 {
+		return time.Hour
+	}
+	timeout := interval / 2
+	if timeout > time.Hour {
+		timeout = time.Hour
+	}
+	if timeout < 10*time.Second {
+		timeout = 10 * time.Second
+	}
+	return timeout
 }
 
 // SetTimezone configures the IANA location used to evaluate calendar schedules.
@@ -251,6 +285,11 @@ func (s *Scheduler) ApplySettings(timezone string, catchUpWindow time.Duration, 
 		}
 		task.retryOnFail = setting.RetryOnFail
 		task.retryDelay = setting.RetryDelay
+		if setting.Timeout > 0 {
+			task.Timeout = setting.Timeout
+		} else {
+			task.Timeout = DefaultTaskTimeout(task.Interval)
+		}
 		updated = append(updated, task)
 	}
 	db := s.database
@@ -369,17 +408,33 @@ func (s *Scheduler) runDueTasks() {
 	s.mu.Lock()
 	now := time.Now()
 	dueTasks := make([]*Task, 0)
+	type skippedRun struct {
+		task    *Task
+		started time.Time
+	}
+	skippedRuns := make([]skippedRun, 0)
 
 	for _, task := range s.tasks {
-		if task.Enabled && !task.Running && !now.Before(task.NextRun) {
+		for task.Enabled && !now.Before(task.NextRun) {
+			if task.Running {
+				skippedRuns = append(skippedRuns, skippedRun{task: task, started: task.NextRun})
+				task.NextRun = nextRun(task.Schedule, task.NextRun, s.timezone, task.Interval)
+				continue
+			}
 			task.Running = true
 			task.LastStatus = "running"
 			task.lastStarted = now
 			dueTasks = append(dueTasks, task)
+			break
 		}
 	}
 	sort.Slice(dueTasks, func(i, j int) bool { return dueTasks[i].NextRun.Before(dueTasks[j].NextRun) })
 	s.mu.Unlock()
+	for _, skipped := range skippedRuns {
+		s.persistTask(skipped.task)
+		s.persistRun(skipped.task, skipped.started, now, ErrSkipped)
+		s.log("DEBUG", "scheduler task skipped: %s: already running", skipped.task.Name)
+	}
 
 	for _, task := range dueTasks {
 		s.workers.Add(1)
@@ -388,7 +443,7 @@ func (s *Scheduler) runDueTasks() {
 			started := t.lastStarted
 			s.persistTask(t)
 			s.log("DEBUG", "scheduler task started: %s", t.Name)
-			err := runSafely(t.Func)
+			err := runTask(t)
 			finished := time.Now()
 			s.mu.Lock()
 			t.Running = false
@@ -488,6 +543,36 @@ func runSafely(fn func() error) (err error) {
 	return fn()
 }
 
+func runTask(task *Task) error {
+	timeout := task.Timeout
+	if timeout <= 0 {
+		timeout = DefaultTaskTimeout(task.Interval)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	var err error
+	if task.ContextFunc != nil {
+		err = runSafelyContext(ctx, task.ContextFunc)
+	} else if task.Func != nil {
+		err = runSafely(task.Func)
+	} else {
+		return errors.New("scheduled task has no function")
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("task exceeded its %s deadline", timeout)
+	}
+	return err
+}
+
+func runSafelyContext(ctx context.Context, fn func(context.Context) error) (err error) {
+	defer func() {
+		if value := recover(); value != nil {
+			err = fmt.Errorf("scheduled task panicked: %v", value)
+		}
+	}()
+	return fn(ctx)
+}
+
 // RunNow immediately runs a task by name
 func (s *Scheduler) RunNow(name string) error {
 	s.mu.RLock()
@@ -517,7 +602,7 @@ func (s *Scheduler) RunNow(name string) error {
 		defer s.workers.Done()
 	}
 	s.persistTask(task)
-	err := runSafely(task.Func)
+	err := runTask(task)
 	s.mu.Lock()
 	task.Running = false
 	finished := time.Now()
@@ -627,6 +712,29 @@ func (s *Scheduler) GetTasks() []Task {
 		tasks = append(tasks, *t)
 	}
 	return tasks
+}
+
+// WillRetry reports whether the current failed attempt is eligible for another attempt.
+func (s *Scheduler) WillRetry(name string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	task := s.tasks[name]
+	return task != nil && task.retryOnFail && task.retries < 3
+}
+
+// SetTaskTimeout updates a registered task deadline.
+func (s *Scheduler) SetTaskTimeout(name string, timeout time.Duration) error {
+	if timeout < 10*time.Second {
+		return fmt.Errorf("scheduler task timeout must be at least 10 seconds")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	task := s.tasks[name]
+	if task == nil {
+		return fmt.Errorf("scheduler task %q is not registered", name)
+	}
+	task.Timeout = timeout
+	return nil
 }
 
 // ParseInterval parses interval strings like "hourly", "daily", "weekly"
