@@ -341,6 +341,26 @@ footer, and help content. Tor exposure also controls the clearnet
 `Onion-Location` header. Configure I2P at `server.i2p`; Tor and I2P data/config
 paths are derived from the application directories.
 
+Tor maintenance is available through the server's loopback control channel:
+
+```sh
+anime --maintenance tor status
+anime --maintenance tor validate
+anime --maintenance tor restart
+anime --maintenance tor regenerate
+anime --maintenance tor vanity start <prefix> [workers]
+anime --maintenance tor vanity stop
+anime --maintenance tor vanity apply [address]
+anime --maintenance tor import-keys <absolute-directory>
+```
+
+Changing Tor settings remains a `server.yml` operation. The internal control
+routes require a loopback peer and the operator token; they are not part of the
+versioned API or its documentation. Regeneration, candidate application, and
+key import ask for confirmation; `--yes` accepts that prompt. A vanity search
+uses one to six lowercase base32 characters and keeps generated candidate keys
+under the Tor data directory until they are applied.
+
 ## Branding and page content
 
 `server.d/branding.yml` holds `server.branding`, `server.seo`, and `web.ui`. Branding fields include the site title, tagline, description, logo, and favicon. SEO settings control canonical URLs, metadata, social cards, verification tags, sitemap limits, and feed titles and item counts.
