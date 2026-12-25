@@ -47,7 +47,7 @@ func Open(cfg config.DatabaseConfig, databaseDir string) (*Database, error) {
 		db, err = openSQLite(dsn)
 	case "libsql":
 		locality = "remote"
-		db, err = openLibSQL(dsn)
+		db, err = openLibSQL(dsn, cfg.Token)
 	default:
 		return nil, fmt.Errorf("unsupported database driver %q", cfg.Driver)
 	}
@@ -134,7 +134,7 @@ func OpenReadOnly(cfg config.DatabaseConfig, databaseDir string) (*Database, err
 		parsed.RawQuery = query.Encode()
 		db, err = sql.Open("sqlite", parsed.String())
 	case "libsql":
-		db, err = openLibSQL(dsn)
+		db, err = openLibSQL(dsn, cfg.Token)
 	default:
 		return nil, fmt.Errorf("unsupported database driver %q", cfg.Driver)
 	}
@@ -233,18 +233,25 @@ func setSQLiteFilePermissions(dsn string) error {
 	return nil
 }
 
-func openLibSQL(dsn string) (*sql.DB, error) {
+func openLibSQL(dsn, configuredToken string) (*sql.DB, error) {
 	parsed, err := url.Parse(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("invalid libsql database URL")
 	}
 	query := parsed.Query()
-	authToken := query.Get("authToken")
+	authToken := strings.TrimSpace(configuredToken)
+	if authToken == "" {
+		authToken = query.Get("authToken")
+	}
 	if authToken == "" {
 		authToken = query.Get("auth_token")
 	}
+	if authToken == "" {
+		authToken = query.Get("jwt")
+	}
 	query.Del("authToken")
 	query.Del("auth_token")
+	query.Del("jwt")
 	parsed.RawQuery = query.Encode()
 	if authToken == "" {
 		return nil, fmt.Errorf("libsql database URL must provide an authentication token")
@@ -302,6 +309,7 @@ var schemaStatements = []string{
 	`CREATE TABLE IF NOT EXISTS scheduler_history (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, started_at INTEGER NOT NULL, finished_at INTEGER, status TEXT NOT NULL, error TEXT, duration_ms INTEGER)`,
 	`CREATE INDEX IF NOT EXISTS idx_scheduler_history_task ON scheduler_history(task_id)`,
 	`CREATE INDEX IF NOT EXISTS idx_scheduler_history_started ON scheduler_history(started_at)`,
+	`CREATE TABLE IF NOT EXISTS update_check_state (id TEXT PRIMARY KEY, channel TEXT NOT NULL, current_version TEXT NOT NULL, latest_version TEXT NOT NULL, available INTEGER NOT NULL, checked_at INTEGER NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS backups (id INTEGER PRIMARY KEY AUTOINCREMENT, filename TEXT NOT NULL UNIQUE, filepath TEXT NOT NULL, size_bytes INTEGER NOT NULL, type TEXT NOT NULL DEFAULT 'auto', created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')), checksum TEXT, notes TEXT)`,
 	`CREATE INDEX IF NOT EXISTS idx_backups_created ON backups(created_at)`,
 	`CREATE TABLE IF NOT EXISTS owners (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')), last_seen_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')))`,

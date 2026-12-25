@@ -33,7 +33,7 @@ Review `docker/docker-compose.yml`, especially its published port and volume pat
 docker compose -f docker/docker-compose.yml up -d
 ```
 
-The service listens on port 80 in the container. Configuration, data, and logs are mounted under `/config/anime`, `/data/anime`, and `/data/log/anime`. The Compose file binds host port `64580` on the Docker bridge address. The application starts Tor automatically when its binary is available; its onion address is shown on `/server/help` after publication. I2P is enabled by default in container mode and can be configured under `server.i2p`.
+The service listens on port 80 in the container. Configuration, data, and logs are mounted under `/config/anime`, `/data/anime`, and `/data/log/anime`. The Compose file binds host port `64580` on the Docker bridge address. The application starts Tor automatically when its binary is available; its onion address is shown on `/server/help` after publication. I2P is enabled by default in container mode and can be configured under `i2p`.
 
 ### Binary and service installation
 
@@ -99,7 +99,7 @@ Public quote reads are anonymous. MCP and token-management routes require an own
 | GET | `/api/autodiscover` | CLI release metadata |
 | GET | `/api/v1/cli/binaries/{file}` | Supported CLI release artifact |
 
-Direct aliases include `/api/healthz`, `/api/swagger`, `/api/graphql`, `/api/mcp`, and `/mcp`. The browser pages include `/`, `/quotes`, the `/server/*` information and preference pages, `/server/contact`, `/server/security`, `/server/help/mcp`, `/server/docs/swagger`, and `/server/docs/graphql`. `/healthz` is an optional direct alias when `server.healthz.root.enabled` is true. Token action routes and preference-sync import are POST/GET actions and are not pages. See the [API reference](docs/api.md) for response formats and authentication details.
+Direct aliases include `/api/healthz`, `/api/swagger`, `/api/graphql`, `/api/mcp`, and `/mcp`. The browser pages include `/`, `/quotes`, the `/server/*` information and preference pages, `/server/contact`, `/server/security`, `/server/help/mcp`, `/server/docs/swagger`, and `/server/docs/graphql`. `/healthz` is an optional direct alias when `healthz.root.enabled` is true. Token action routes and preference-sync import are POST/GET actions and are not pages. See the [API reference](docs/api.md) for response formats and authentication details.
 
 ## Other
 
@@ -113,7 +113,7 @@ Direct aliases include `/api/healthz`, `/api/swagger`, `/api/graphql`, `/api/mcp
 
 The privacy page explains that search terms are sent in request URLs and may appear in request logs. Theme, language, and consent preferences are stored in first-party cookies; preferences can be saved, shared, or reset.
 
-Server-rendered pages include `/`, `/quotes`, `/server/about`, `/server/help`, `/server/help/mcp`, `/server/preferences`, `/server/preferences/tokens`, `/server/preferences/sync`, `/server/security`, `/server/security/policy`, `/server/security/thanks`, `/server/security/report/{tracking_id}`, `/server/contact`, `/server/privacy`, `/server/terms`, `/server/dpo`, `/server/docs/swagger`, and `/server/docs/graphql`. `/server/healthz` is the canonical health endpoint, `/healthz` is an optional direct alias controlled by `server.healthz.root.enabled`, and `/server` redirects to `/server/about`.
+Server-rendered pages include `/`, `/quotes`, `/server/about`, `/server/help`, `/server/help/mcp`, `/server/preferences`, `/server/preferences/tokens`, `/server/preferences/sync`, `/server/security`, `/server/security/policy`, `/server/security/thanks`, `/server/security/report/{tracking_id}`, `/server/contact`, `/server/privacy`, `/server/terms`, `/server/dpo`, `/server/docs/swagger`, and `/server/docs/graphql`. `/server/healthz` is the canonical health endpoint, `/healthz` is an optional direct alias controlled by `healthz.root.enabled`, and `/server` redirects to `/server/about`.
 
 ## Development
 

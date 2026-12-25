@@ -38,6 +38,8 @@ type Config struct {
 	CLI              CLIConfig         `yaml:"cli"`
 	Data             DataConfig        `yaml:"data"`
 	Server           ServerSettings    `yaml:"server"`
+	Tor              tormanager.Config `yaml:"tor"`
+	I2P              i2pmanager.Config `yaml:"i2p"`
 	WebUI            WebUIConfig       `yaml:"web-ui"`
 	Notify           NotifyConfig      `yaml:"notify"`
 	WebRobots        WebRobotsConfig   `yaml:"web-robots"`
@@ -51,7 +53,7 @@ type CLIOptions struct {
 	ConfigDir, DataDir, CacheDir, LogsDir, BackupDir string
 	PIDFile, Color, Language, Shell                  string
 	Service, Maintenance, Mode, Update               string
-	Version, Status, Help, Debug, Daemonize, I2P     bool
+	Version, Status, Help, Debug, Daemonize          bool
 }
 
 // ServerConfig is the aggregate configuration passed from the entry point to the application.
@@ -87,12 +89,11 @@ type ServerSettings struct {
 	Address            string                    `yaml:"address"`
 	BaseURL            string                    `yaml:"baseurl"`
 	Daemonize          Boolean                   `yaml:"daemonize"`
-	PIDFile            Boolean                   `yaml:"pidfile"`
+	PIDFile            Boolean                   `yaml:"pid"`
 	Mode               string                    `yaml:"mode"`
 	Healthz            HealthzConfig             `yaml:"healthz"`
 	Update             UpdateConfig              `yaml:"update"`
 	LegacyUpdateBranch string                    `yaml:"update_branch,omitempty"`
-	Schedule           ScheduleConfig            `yaml:"schedule"`
 	Scheduler          SchedulerConfig           `yaml:"scheduler"`
 	Maintenance        MaintenanceConfig         `yaml:"maintenance"`
 	GeoIP              GeoIPConfig               `yaml:"geoip"`
@@ -116,8 +117,6 @@ type ServerSettings struct {
 	Tokens             TokensConfig              `yaml:"tokens"`
 	RateLimit          RateLimitConfig           `yaml:"rate_limit"`
 	TrustedProxies     TrustedProxiesConfig      `yaml:"trusted_proxies"`
-	Tor                tormanager.Config         `yaml:"tor"`
-	I2P                i2pmanager.Config         `yaml:"i2p"`
 }
 
 type HealthzConfig struct {
@@ -382,14 +381,14 @@ func (c *ContactWebhooksConfig) UnmarshalYAML(node *yaml.Node) error {
 	c.URLs = make(map[string]string)
 	c.Secrets = make(map[string]string)
 	if node.Kind != yaml.MappingNode {
-		log.Printf("config.invalid_value path=server.contact.*.webhooks reason=expected_mapping")
+		log.Printf("config.invalid_value path=contact.*.webhooks reason=expected_mapping")
 		return nil
 	}
 	for index := 0; index+1 < len(node.Content); index += 2 {
 		name := strings.TrimSpace(node.Content[index].Value)
 		valueNode := node.Content[index+1]
 		if name == "" || valueNode.Kind != yaml.ScalarNode || valueNode.Tag != "!!str" {
-			log.Printf("config.invalid_value path=server.contact.*.webhooks reason=expected_string")
+			log.Printf("config.invalid_value path=contact.*.webhooks reason=expected_string")
 			continue
 		}
 		value := valueNode.Value
@@ -441,9 +440,16 @@ type EmailFromConfig struct {
 }
 
 type DatabaseConfig struct {
-	Driver string       `yaml:"driver"`
-	URL    string       `yaml:"url"`
-	Pool   DatabasePool `yaml:"pool"`
+	Driver   string       `yaml:"driver"`
+	URL      string       `yaml:"url"`
+	Password string       `yaml:"password"`
+	Token    string       `yaml:"token"`
+	Host     string       `yaml:"host"`
+	Port     int          `yaml:"port"`
+	Name     string       `yaml:"name"`
+	Username string       `yaml:"username"`
+	SSLMode  string       `yaml:"sslmode"`
+	Pool     DatabasePool `yaml:"pool"`
 }
 
 type DatabasePool struct {
@@ -478,12 +484,6 @@ type UpdateConfig struct {
 	AutoInstall   Boolean `yaml:"auto_install"`
 	DeferDays     int     `yaml:"defer_days"`
 	CLIMinVersion string  `yaml:"cli_min_version"`
-}
-
-// ScheduleConfig contains scheduler settings
-type ScheduleConfig struct {
-	Enabled       Boolean `yaml:"enabled"`
-	Notifications string  `yaml:"notifications"`
 }
 
 // SchedulerConfig contains built-in scheduler configuration.
@@ -774,10 +774,6 @@ func DefaultConfig() *Config {
 			Cache:         CacheConfig{Type: "memory", Host: "localhost", Port: 6379, TLSSkipVerify: true, PoolSize: 10, MinIdle: 2, Timeout: "5s", Prefix: "anime:", TTL: "1h"},
 			Notifications: ServerNotificationsConfig{Email: EmailConfig{SMTP: EmailSMTPConfig{Port: 587, TLS: "auto"}, Events: map[string]bool{"startup": false, "shutdown": false, "backup_complete": false, "backup_failed": true, "ssl_expiring": true, "ssl_renewed": false, "ssl_renewal_failed": true, "security_alert": true, "database_error": true, "scheduler_error": true, "update_available": false, "update_installed": true, "update_failed": true, "update_staged": true}}, DiskLow: DiskLowConfig{Enabled: true, ThresholdPercent: 85, Repeat: "24h"}},
 			Update:        UpdateConfig{Branch: "stable"},
-			Schedule: ScheduleConfig{
-				Enabled:       true,
-				Notifications: "hourly",
-			},
 			Metrics: MetricsConfig{
 				Enabled:         true,
 				Endpoint:        "/metrics",
@@ -809,9 +805,9 @@ func DefaultConfig() *Config {
 				Debug:    LogPolicyConfig{Enabled: false, Filename: "debug.log", Format: "text"},
 			},
 			SSL: ServerSSLConfig{Enabled: false, Cert: "", Key: "", MinVersion: "TLS1.2", LetsEncrypt: ServerLetsEncryptConfig{Enabled: false, Email: "", Challenge: "http-01", DNSCredentials: map[string]string{}}},
-			Tor: tormanager.DefaultConfig(),
-			I2P: i2pDefaults,
 		},
+		Tor: tormanager.DefaultConfig(),
+		I2P: i2pDefaults,
 		WebUI: WebUIConfig{
 			Theme:   "dark",
 			Logo:    "",
@@ -877,9 +873,7 @@ func LoadFile(path string) (*Config, error) {
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		cfg := DefaultConfig()
 		cfg.ConfigDir = filepath.Dir(path)
-		if value, ok := os.LookupEnv("CACHE_URL"); ok {
-			cfg.Server.Cache.URL = strings.TrimSpace(value)
-		}
+		applyFirstRunEnvironment(cfg)
 		port, err := SelectAvailablePort()
 		if err != nil {
 			return nil, fmt.Errorf("failed to select a default server port: %w", err)
@@ -894,7 +888,6 @@ func LoadFile(path string) (*Config, error) {
 		if err := saveConfig(cfg, path); err != nil {
 			return nil, fmt.Errorf("failed to create default config: %w", err)
 		}
-		applyEnvironmentOverrides(cfg)
 		if err := validateServerConfig(cfg); err != nil {
 			return nil, err
 		}
@@ -925,7 +918,6 @@ func LoadFile(path string) (*Config, error) {
 			return nil, err
 		}
 	}
-	applyEnvironmentOverrides(cfg)
 	if err := validateServerConfig(cfg); err != nil {
 		return nil, err
 	}
@@ -1096,13 +1088,99 @@ func saveConfig(cfg *Config, path string) error {
 	return nil
 }
 
-func applyEnvironmentOverrides(cfg *Config) {
+func applyFirstRunEnvironment(cfg *Config) {
+	if value, ok := os.LookupEnv("APPLICATION_NAME"); ok {
+		cfg.Server.Branding.Title = strings.TrimSpace(value)
+	}
+	if value, ok := os.LookupEnv("APPLICATION_TAGLINE"); ok {
+		cfg.Server.Branding.Tagline = strings.TrimSpace(value)
+	}
 	if value, ok := os.LookupEnv("I2P_ENABLED"); ok {
-		if enabled, err := ParseBool(value, cfg.Server.I2P.Enabled); err == nil {
-			cfg.Server.I2P.Enabled = enabled
+		if enabled, err := ParseBool(value, cfg.I2P.Enabled); err == nil {
+			cfg.I2P.Enabled = enabled
 		} else {
 			log.Printf("invalid I2P_ENABLED value; retaining configured setting")
 		}
+	}
+	if databaseURL, ok := os.LookupEnv("DATABASE_URL"); ok && strings.TrimSpace(databaseURL) != "" {
+		cfg.Server.Database.URL = strings.TrimSpace(databaseURL)
+		if parsed, err := url.Parse(cfg.Server.Database.URL); err == nil {
+			switch strings.ToLower(parsed.Scheme) {
+			case "libsql", "turso":
+				cfg.Server.Database.Driver = "libsql"
+			case "postgres", "postgresql":
+				cfg.Server.Database.Driver = "postgres"
+			case "mysql", "mariadb":
+				cfg.Server.Database.Driver = "mysql"
+			case "sqlserver", "mssql":
+				cfg.Server.Database.Driver = "mssql"
+			case "file", "":
+				cfg.Server.Database.Driver = "sqlite"
+			}
+		}
+		if initVariablesSet("DB_TYPE", "DATABASE_DRIVER", "DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "DB_TOKEN") {
+			log.Printf("DATABASE_URL overrides DB_TYPE, DATABASE_DRIVER, DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD, DB_TOKEN")
+		}
+	} else {
+		typeValue := strings.TrimSpace(os.Getenv("DB_TYPE"))
+		legacyType := strings.TrimSpace(os.Getenv("DATABASE_DRIVER"))
+		if typeValue == "" {
+			typeValue = legacyType
+		} else if legacyType != "" && !strings.EqualFold(typeValue, legacyType) {
+			log.Printf("DB_TYPE overrides DATABASE_DRIVER")
+		}
+		if typeValue != "" {
+			cfg.Server.Database.Driver = normalizeDatabaseDriver(typeValue)
+		}
+		cfg.Server.Database.Host = strings.TrimSpace(os.Getenv("DB_HOST"))
+		if value := strings.TrimSpace(os.Getenv("DB_PORT")); value != "" {
+			if port, err := strconv.Atoi(value); err == nil && port >= 0 && port <= 65535 {
+				cfg.Server.Database.Port = port
+			} else {
+				log.Printf("invalid DB_PORT value; retaining the default")
+			}
+		}
+		cfg.Server.Database.Name = strings.TrimSpace(os.Getenv("DB_NAME"))
+		cfg.Server.Database.Username = os.Getenv("DB_USER")
+		cfg.Server.Database.Password = os.Getenv("DB_PASSWORD")
+		cfg.Server.Database.Token = os.Getenv("DB_TOKEN")
+		if cfg.Server.Database.Driver == "sqlite" && cfg.Server.Database.Host != "" {
+			host := cfg.Server.Database.Host
+			if strings.HasPrefix(host, "file:") || filepath.IsAbs(host) {
+				cfg.Server.Database.URL = host
+			}
+		} else if cfg.Server.Database.Driver == "libsql" && cfg.Server.Database.Host != "" {
+			host := strings.TrimPrefix(strings.TrimPrefix(cfg.Server.Database.Host, "libsql://"), "turso://")
+			cfg.Server.Database.URL = "libsql://" + host
+		}
+	}
+	if cacheURL, ok := os.LookupEnv("CACHE_URL"); ok && strings.TrimSpace(cacheURL) != "" {
+		cfg.Server.Cache.URL = strings.TrimSpace(cacheURL)
+		if initVariablesSet("CACHE_TYPE", "CACHE_HOST", "CACHE_PORT", "CACHE_DB", "CACHE_USER", "CACHE_PASSWORD") {
+			log.Printf("CACHE_URL overrides CACHE_TYPE, CACHE_HOST, CACHE_PORT, CACHE_DB, CACHE_USER, CACHE_PASSWORD")
+		}
+	} else {
+		if value := strings.TrimSpace(os.Getenv("CACHE_TYPE")); value != "" {
+			cfg.Server.Cache.Type = strings.ToLower(value)
+		}
+		if value := strings.TrimSpace(os.Getenv("CACHE_HOST")); value != "" {
+			cfg.Server.Cache.Host = value
+			if cfg.Server.Cache.Type == "memory" {
+				cfg.Server.Cache.Type = "valkey"
+			}
+		}
+		if value := strings.TrimSpace(os.Getenv("CACHE_PORT")); value != "" {
+			if port, err := strconv.Atoi(value); err == nil && port > 0 && port <= 65535 {
+				cfg.Server.Cache.Port = port
+			}
+		}
+		if value := strings.TrimSpace(os.Getenv("CACHE_DB")); value != "" {
+			if database, err := strconv.Atoi(value); err == nil && database >= 0 {
+				cfg.Server.Cache.DB = database
+			}
+		}
+		cfg.Server.Cache.Username = os.Getenv("CACHE_USER")
+		cfg.Server.Cache.Password = os.Getenv("CACHE_PASSWORD")
 	}
 	if value, ok := os.LookupEnv("SMTP_HOST"); ok {
 		cfg.Server.Notifications.Email.SMTP.Host = strings.TrimSpace(value)
@@ -1126,6 +1204,32 @@ func applyEnvironmentOverrides(cfg *Config) {
 	}
 	if value, ok := os.LookupEnv("SMTP_FROM_EMAIL"); ok {
 		cfg.Server.Notifications.Email.From.Email = strings.TrimSpace(value)
+	}
+}
+
+func initVariablesSet(names ...string) bool {
+	for _, name := range names {
+		if _, exists := os.LookupEnv(name); exists {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeDatabaseDriver(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "sqlite", "sqlite3":
+		return "sqlite"
+	case "postgres", "postgresql", "pgsql":
+		return "postgres"
+	case "mysql", "mariadb":
+		return "mysql"
+	case "mssql", "sqlserver":
+		return "mssql"
+	case "libsql", "turso":
+		return "libsql"
+	default:
+		return strings.ToLower(strings.TrimSpace(value))
 	}
 }
 
@@ -1176,22 +1280,22 @@ func validateServerConfig(cfg *Config) error {
 		return fmt.Errorf("data.trivy.source must be a registry/repository OCI reference")
 	}
 	if cfg.Server.SSL.MinVersion != "" && cfg.Server.SSL.MinVersion != "TLS1.2" && cfg.Server.SSL.MinVersion != "TLS1.3" {
-		return fmt.Errorf("server.ssl.min_version must be TLS1.2 or TLS1.3")
+		return fmt.Errorf("ssl.min_version must be TLS1.2 or TLS1.3")
 	}
 	if (cfg.Server.SSL.Cert == "") != (cfg.Server.SSL.Key == "") {
-		return fmt.Errorf("server.ssl.cert and server.ssl.key must be configured together")
+		return fmt.Errorf("ssl.cert and ssl.key must be configured together")
 	}
 	if cfg.Server.SSL.LetsEncrypt.Enabled {
 		switch cfg.Server.SSL.LetsEncrypt.Challenge {
 		case "http-01", "tls-alpn-01", "dns-01":
 		default:
-			return fmt.Errorf("server.ssl.letsencrypt.challenge must be http-01, tls-alpn-01, or dns-01")
+			return fmt.Errorf("ssl.letsencrypt.challenge must be http-01, tls-alpn-01, or dns-01")
 		}
 		if cfg.Server.SSL.LetsEncrypt.Email == "" {
 			cfg.Server.SSL.LetsEncrypt.Email = "admin@{fqdn}"
 		}
 		if cfg.Server.SSL.LetsEncrypt.Challenge == "dns-01" && strings.TrimSpace(cfg.Server.SSL.LetsEncrypt.DNSProvider) == "" {
-			return fmt.Errorf("server.ssl.letsencrypt.dns_provider is required for DNS-01")
+			return fmt.Errorf("ssl.letsencrypt.dns_provider is required for DNS-01")
 		}
 	}
 	if strings.TrimSpace(cfg.CLI.BinaryDownload.Dir) == "" {
@@ -1205,35 +1309,35 @@ func validateServerConfig(cfg *Config) error {
 	if err := validateBlocklists(cfg.Server.Security.Blocklists); err != nil {
 		return err
 	}
-	if err := cfg.Server.Tor.Validate(); err != nil {
-		return fmt.Errorf("invalid server.tor configuration: %w", err)
+	if err := cfg.Tor.Validate(); err != nil {
+		return fmt.Errorf("invalid tor configuration: %w", err)
 	}
-	if cfg.Server.I2P.Enabled {
-		if err := cfg.Server.I2P.Validate(); err != nil {
-			return fmt.Errorf("invalid server.i2p configuration: %w", err)
+	if cfg.I2P.Enabled {
+		if err := cfg.I2P.Validate(); err != nil {
+			return fmt.Errorf("invalid i2p configuration: %w", err)
 		}
 	}
 	validatePrivacyConfig(&cfg.Server.Privacy)
-	cfg.Server.GeoIP.DenyCountries = validateCountryCodes(cfg.Server.GeoIP.DenyCountries, "server.geoip.deny_countries")
-	cfg.Server.GeoIP.AllowCountries = validateCountryCodes(cfg.Server.GeoIP.AllowCountries, "server.geoip.allow_countries")
-	cfg.Server.GeoIP.UnknownBehavior = validateGeoIPBehavior(cfg.Server.GeoIP.UnknownBehavior, "server.geoip.unknown_behavior")
-	cfg.Server.GeoIP.TorBehavior = validateGeoIPBehavior(cfg.Server.GeoIP.TorBehavior, "server.geoip.tor_behavior")
+	cfg.Server.GeoIP.DenyCountries = validateCountryCodes(cfg.Server.GeoIP.DenyCountries, "geoip.deny_countries")
+	cfg.Server.GeoIP.AllowCountries = validateCountryCodes(cfg.Server.GeoIP.AllowCountries, "geoip.allow_countries")
+	cfg.Server.GeoIP.UnknownBehavior = validateGeoIPBehavior(cfg.Server.GeoIP.UnknownBehavior, "geoip.unknown_behavior")
+	cfg.Server.GeoIP.TorBehavior = validateGeoIPBehavior(cfg.Server.GeoIP.TorBehavior, "geoip.tor_behavior")
 	if cfg.Server.GeoIP.Presets == nil {
 		cfg.Server.GeoIP.Presets = map[string][]string{}
 	}
 	for name, countries := range cfg.Server.GeoIP.Presets {
 		if strings.TrimSpace(name) == "" || strings.ContainsAny(name, "\x00\r\n") {
 			delete(cfg.Server.GeoIP.Presets, name)
-			log.Printf("invalid configuration server.geoip.presets; invalid preset name ignored")
+			log.Printf("invalid configuration geoip.presets; invalid preset name ignored")
 			continue
 		}
-		cfg.Server.GeoIP.Presets[name] = validateCountryCodes(countries, "server.geoip.presets."+name)
+		cfg.Server.GeoIP.Presets[name] = validateCountryCodes(countries, "geoip.presets."+name)
 	}
 	if cfg.Server.Scheduler.Timezone == "" {
 		cfg.Server.Scheduler.Timezone = "America/New_York"
 	}
 	if _, err := time.LoadLocation(cfg.Server.Scheduler.Timezone); err != nil {
-		log.Printf("invalid server.scheduler.timezone %q, using default America/New_York", cfg.Server.Scheduler.Timezone)
+		log.Printf("invalid scheduler.timezone %q, using default America/New_York", cfg.Server.Scheduler.Timezone)
 		cfg.Server.Scheduler.Timezone = "America/New_York"
 		if _, err := time.LoadLocation(cfg.Server.Scheduler.Timezone); err != nil {
 			log.Printf("scheduler default timezone America/New_York unavailable, using UTC")
@@ -1250,34 +1354,34 @@ func validateServerConfig(cfg *Config) error {
 		cfg.Server.SEO.TitleSeparator = " - "
 	}
 	if len(cfg.Server.SEO.TitleSeparator) > 8 {
-		log.Printf("invalid configuration server.seo.title_separator; using default")
+		log.Printf("invalid configuration seo.title_separator; using default")
 		cfg.Server.SEO.TitleSeparator = " - "
 	}
 	filteredMetaTags := make(map[string]string, min(len(cfg.Server.SEO.MetaTags), 20))
 	for name, content := range cfg.Server.SEO.MetaTags {
 		if !validMetaTagName(name) || len(filteredMetaTags) >= 20 {
-			log.Printf("invalid configuration server.seo.meta_tags; invalid or excess entry ignored")
+			log.Printf("invalid configuration seo.meta_tags; invalid or excess entry ignored")
 			continue
 		}
 		filteredMetaTags[name] = content
 	}
 	cfg.Server.SEO.MetaTags = filteredMetaTags
-	validateVerificationCode(&cfg.Server.SEO.Verification.Google, "server.seo.verification.google", func(value string) bool {
+	validateVerificationCode(&cfg.Server.SEO.Verification.Google, "seo.verification.google", func(value string) bool {
 		return len(value) <= 43 && asciiRunes(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
 	})
-	validateVerificationCode(&cfg.Server.SEO.Verification.Bing, "server.seo.verification.bing", func(value string) bool {
+	validateVerificationCode(&cfg.Server.SEO.Verification.Bing, "seo.verification.bing", func(value string) bool {
 		return len(value) <= 32 && asciiRunes(value, "ABCDEF0123456789")
 	})
-	validateVerificationCode(&cfg.Server.SEO.Verification.Yandex, "server.seo.verification.yandex", func(value string) bool {
+	validateVerificationCode(&cfg.Server.SEO.Verification.Yandex, "seo.verification.yandex", func(value string) bool {
 		return len(value) <= 32 && asciiRunes(value, "abcdef0123456789")
 	})
-	validateVerificationCode(&cfg.Server.SEO.Verification.Baidu, "server.seo.verification.baidu", func(value string) bool {
+	validateVerificationCode(&cfg.Server.SEO.Verification.Baidu, "seo.verification.baidu", func(value string) bool {
 		return len(value) <= 32 && asciiRunes(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
 	})
-	validateVerificationCode(&cfg.Server.SEO.Verification.Pinterest, "server.seo.verification.pinterest", func(value string) bool {
+	validateVerificationCode(&cfg.Server.SEO.Verification.Pinterest, "seo.verification.pinterest", func(value string) bool {
 		return len(value) <= 32 && asciiRunes(value, "abcdef0123456789")
 	})
-	validateVerificationCode(&cfg.Server.SEO.Verification.Facebook, "server.seo.verification.facebook", func(value string) bool {
+	validateVerificationCode(&cfg.Server.SEO.Verification.Facebook, "seo.verification.facebook", func(value string) bool {
 		return len(value) <= 64 && asciiRunes(value, "abcdefghijklmnopqrstuvwxyz0123456789")
 	})
 	validCustom := make([]CustomVerificationMeta, 0, len(cfg.Server.SEO.Verification.Custom))
@@ -1285,7 +1389,7 @@ func validateServerConfig(cfg *Config) error {
 		name := tag.Name != "" && tag.Property == "" && validVerificationAttribute(tag.Name)
 		property := tag.Property != "" && tag.Name == "" && validVerificationAttribute(tag.Property)
 		if (!name && !property) || tag.Content == "" || len(tag.Content) > 256 {
-			log.Printf("invalid configuration server.seo.verification.custom; invalid tag ignored")
+			log.Printf("invalid configuration seo.verification.custom; invalid tag ignored")
 			continue
 		}
 		validCustom = append(validCustom, tag)
@@ -1294,7 +1398,7 @@ func validateServerConfig(cfg *Config) error {
 	if cfg.Server.SEO.Canonical != "" {
 		canonicalURL, err := url.Parse(cfg.Server.SEO.Canonical)
 		if err != nil || canonicalURL.Scheme != "https" || canonicalURL.Host == "" || canonicalURL.User != nil {
-			log.Printf("invalid configuration server.seo.canonical; using request origin")
+			log.Printf("invalid configuration seo.canonical; using request origin")
 			cfg.Server.SEO.Canonical = ""
 		}
 	}
@@ -1305,11 +1409,11 @@ func validateServerConfig(cfg *Config) error {
 		cfg.Server.SEO.Twitter.Card = "summary_large_image"
 	}
 	if cfg.Server.SEO.Sitemap.MaxURLs < 1 || cfg.Server.SEO.Sitemap.MaxURLs > 50000 {
-		log.Printf("invalid configuration server.seo.sitemap.max_urls; using default 50000")
+		log.Printf("invalid configuration seo.sitemap.max_urls; using default 50000")
 		cfg.Server.SEO.Sitemap.MaxURLs = 50000
 	}
 	if cfg.Server.SEO.Feed.MaxItems < 1 || cfg.Server.SEO.Feed.MaxItems > 200 {
-		log.Printf("invalid configuration server.seo.feed.max_items; using default 50")
+		log.Printf("invalid configuration seo.feed.max_items; using default 50")
 		cfg.Server.SEO.Feed.MaxItems = 50
 	}
 	if cfg.Server.Security.Reports.RetentionDays <= 0 {
@@ -1321,12 +1425,12 @@ func validateServerConfig(cfg *Config) error {
 		cfg.Server.Pages.Contact.Captcha = provider
 	}
 	if provider != "simple" && provider != "recaptcha" && provider != "hcaptcha" {
-		log.Printf("invalid configuration server.pages.contact.captcha; using default simple")
+		log.Printf("invalid configuration page.contact.captcha; using default simple")
 		provider = "simple"
 		cfg.Server.Pages.Contact.Captcha = provider
 	}
 	if provider != "simple" && (strings.TrimSpace(cfg.Server.Pages.Contact.CaptchaSiteKey) == "" || strings.TrimSpace(cfg.Server.Pages.Contact.CaptchaSecretKey) == "") {
-		log.Printf("invalid configuration server.pages.contact.captcha; missing provider keys, using default simple")
+		log.Printf("invalid configuration page.contact.captcha; missing provider keys, using default simple")
 		cfg.Server.Pages.Contact.Captcha = "simple"
 	}
 	window := strings.TrimSpace(cfg.Server.Pages.Contact.Antispam.Window)
@@ -1335,11 +1439,11 @@ func validateServerConfig(cfg *Config) error {
 		cfg.Server.Pages.Contact.Antispam.Window = window
 	}
 	if _, err := time.ParseDuration(window); err != nil {
-		log.Printf("invalid configuration server.pages.contact.antispam.window; using default 1h")
+		log.Printf("invalid configuration page.contact.antispam.window; using default 1h")
 		cfg.Server.Pages.Contact.Antispam.Window = "1h"
 	}
 	if cfg.Server.Pages.Contact.Antispam.MinFillSeconds < 0 || cfg.Server.Pages.Contact.Antispam.MaxAgeSeconds < 0 || cfg.Server.Pages.Contact.Antispam.MaxLinks < 0 || cfg.Server.Pages.Contact.Antispam.Strikes < 0 || cfg.Server.Pages.Contact.Antispam.BanHours < 0 || cfg.Server.Pages.Contact.Antispam.ReviewMinSeconds < 0 || cfg.Server.Pages.Contact.Antispam.ReviewMaxSeconds < 0 || cfg.Server.Pages.Contact.Antispam.DuplicateWindowHours < 0 {
-		log.Printf("invalid configuration server.pages.contact.antispam; negative values use defaults")
+		log.Printf("invalid configuration page.contact.antispam; negative values use defaults")
 		cfg.Server.Pages.Contact.Antispam = DefaultConfig().Server.Pages.Contact.Antispam
 	}
 	tlsMode := strings.ToLower(strings.TrimSpace(cfg.Server.Notifications.Email.SMTP.TLS))
@@ -1348,12 +1452,12 @@ func validateServerConfig(cfg *Config) error {
 		cfg.Server.Notifications.Email.SMTP.TLS = tlsMode
 	}
 	if tlsMode != "auto" && tlsMode != "starttls" && tlsMode != "tls" && tlsMode != "none" {
-		log.Printf("invalid configuration server.notifications.email.smtp.tls; using default auto")
+		log.Printf("invalid configuration notify.email.smtp_tls; using default auto")
 		cfg.Server.Notifications.Email.SMTP.TLS = "auto"
 	}
 	port := cfg.Server.Notifications.Email.SMTP.Port
 	if port < 0 || port > 65535 {
-		log.Printf("invalid configuration server.notifications.email.smtp.port; using default 587")
+		log.Printf("invalid configuration notify.email.smtp_port; using default 587")
 		cfg.Server.Notifications.Email.SMTP.Port = 587
 	}
 	diskLow := &cfg.Server.Notifications.DiskLow
@@ -1421,7 +1525,7 @@ func validAnnouncementID(value string) bool {
 		return false
 	}
 	first := value[0]
-	if !(first >= 'a' && first <= 'z' || first >= '0' && first <= '9') {
+	if (first < 'a' || first > 'z') && (first < '0' || first > '9') {
 		return false
 	}
 	for _, character := range value {
@@ -1468,7 +1572,7 @@ func validateCacheConfig(settings *CacheConfig) error {
 	if settings.URL != "" {
 		parsed, err := url.Parse(settings.URL)
 		if err != nil || parsed.Hostname() == "" || parsed.User != nil && parsed.User.Username() == "" && parsed.User.String() == "" {
-			return fmt.Errorf("server.cache.url is invalid; use the URL form")
+			return fmt.Errorf("cache.url is invalid; use the URL form")
 		}
 		switch parsed.Scheme {
 		case "redis", "rediss":
@@ -1478,7 +1582,7 @@ func validateCacheConfig(settings *CacheConfig) error {
 			settings.Type = "valkey"
 			settings.TLS = settings.TLS || parsed.Scheme == "valkeys"
 		default:
-			return fmt.Errorf("server.cache.url is invalid; use the URL form")
+			return fmt.Errorf("cache.url is invalid; use the URL form")
 		}
 	}
 	switch settings.Type {
@@ -1486,12 +1590,12 @@ func validateCacheConfig(settings *CacheConfig) error {
 		return nil
 	case "valkey", "redis":
 	default:
-		log.Printf("invalid server.cache.type %q; using memory", settings.Type)
+		log.Printf("invalid cache.type %q; using memory", settings.Type)
 		settings.Type = "memory"
 		return nil
 	}
 	if settings.URL == "" && (strings.TrimSpace(settings.Host) == "" || settings.Port < 1 || settings.Port > 65535) {
-		return fmt.Errorf("server.cache host and port are invalid")
+		return fmt.Errorf("cache host and port are invalid")
 	}
 	if settings.PoolSize <= 0 {
 		settings.PoolSize = 10
@@ -1509,7 +1613,7 @@ func validateCacheConfig(settings *CacheConfig) error {
 		settings.TTL = "1h"
 	}
 	if (settings.TLSCert == "") != (settings.TLSKey == "") {
-		return fmt.Errorf("server.cache.tls_cert and server.cache.tls_key must be configured together")
+		return fmt.Errorf("cache.tls_cert and cache.tls_key must be configured together")
 	}
 	return nil
 }
@@ -1519,24 +1623,24 @@ func validateBlocklists(settings BlocklistsConfig) error {
 	for _, source := range settings.ExtraSources {
 		id := strings.TrimSpace(source.ID)
 		if id == "" || strings.ToLower(id) != id {
-			return fmt.Errorf("server.security.blocklists.extra_sources id must be lowercase")
+			return fmt.Errorf("security.blocklists.extra_sources id must be lowercase")
 		}
 		for _, char := range id {
 			validCharacter := char >= 'a' && char <= 'z' || char >= '0' && char <= '9'
 			if !validCharacter && char != '_' {
-				return fmt.Errorf("server.security.blocklists.extra_sources id %q is invalid", id)
+				return fmt.Errorf("security.blocklists.extra_sources id %q is invalid", id)
 			}
 		}
 		if seen[id] {
-			return fmt.Errorf("server.security.blocklists.extra_sources id %q is duplicated or reserved", id)
+			return fmt.Errorf("security.blocklists.extra_sources id %q is duplicated or reserved", id)
 		}
 		seen[id] = true
 		if source.Type != "ip" && source.Type != "domain" {
-			return fmt.Errorf("server.security.blocklists.extra_sources %q type must be ip or domain", id)
+			return fmt.Errorf("security.blocklists.extra_sources %q type must be ip or domain", id)
 		}
 		parsed, err := url.Parse(strings.TrimSpace(source.URL))
 		if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil {
-			return fmt.Errorf("server.security.blocklists.extra_sources %q url must use HTTPS", id)
+			return fmt.Errorf("security.blocklists.extra_sources %q url must use HTTPS", id)
 		}
 	}
 	return nil
@@ -1575,7 +1679,7 @@ func validateGeoIPBehavior(value, key string) string {
 func validatePrivacyConfig(privacy *PrivacyConfig) {
 	defaults := DefaultConfig().Server.Privacy
 	if privacy.Consent.Position != "top" && privacy.Consent.Position != "bottom" {
-		log.Printf("invalid configuration server.privacy.consent.position; using default bottom")
+		log.Printf("invalid configuration privacy.consent.position; using default bottom")
 		privacy.Consent.Position = "bottom"
 	}
 	policyURL := strings.TrimSpace(privacy.Consent.Policy.URL)
@@ -1586,7 +1690,7 @@ func validatePrivacyConfig(privacy *PrivacyConfig) {
 		validRelative := err == nil && !parsed.IsAbs() && parsed.Host == "" && strings.HasPrefix(parsed.Path, "/") && !strings.HasPrefix(parsed.Path, "//")
 		validAbsolute := err == nil && parsed.Scheme == "https" && parsed.Host != "" && parsed.User == nil
 		if !validRelative && !validAbsolute {
-			log.Printf("invalid configuration server.privacy.consent.policy.url; using default")
+			log.Printf("invalid configuration privacy.consent.policy.url; using default")
 			privacy.Consent.Policy.URL = defaults.Consent.Policy.URL
 		}
 	}
@@ -1693,7 +1797,7 @@ func validateI18nConfig(cfg *I18nConfig) {
 		valid = false
 	}
 	if !valid {
-		log.Printf("invalid configuration server.i18n; using default languages")
+		log.Printf("invalid configuration i18n; using default languages")
 		cfg.DefaultLanguage = "en"
 		cfg.AvailableLanguages = defaults
 	}
@@ -1711,7 +1815,7 @@ server:
   port: "%s"
   fqdn: "%s"
   address: "%s"
-  pidfile: %t
+  pid: %t
   daemonize: %t
   database:
     driver: "%s"
@@ -1745,10 +1849,6 @@ server:
     auto_install: %t
     defer_days: %d
     cli_min_version: "%s"
-
-  schedule:
-    enabled: %t
-    notifications: "%s"
 
   metrics:
     enabled: %t
@@ -1954,8 +2054,6 @@ cli:
 		cfg.Server.Update.AutoInstall,
 		cfg.Server.Update.DeferDays,
 		cfg.Server.Update.CLIMinVersion,
-		cfg.Server.Schedule.Enabled,
-		cfg.Server.Schedule.Notifications,
 		cfg.Server.Metrics.Enabled,
 		cfg.Server.Metrics.Endpoint,
 		cfg.Server.Metrics.IncludeSystem,
@@ -2055,42 +2153,45 @@ cli:
 	)
 	generated = strings.Replace(generated, "\n  logging:\n", "\n"+formatLogsYAML(cfg.Server.Logs)+"\n  logging:\n", 1)
 	generated = strings.Replace(generated, "\n  logging:\n", "\n"+formatSSLConfigYAML(cfg.Server.SSL)+"\n  logging:\n", 1)
-	torAndI2P := fmt.Sprintf(`  tor:
-    binary: %q
-    expose: %t
-    use_network: %t
-    max_circuits: %d
-    startup_timeout: %d
-    circuit_timeout: %d
-    bootstrap_timeout: %d
-    safe_logging: %t
-    max_streams_per_circuit: %d
-    close_circuit_on_stream_limit: %t
-    bandwidth_rate: %q
-    bandwidth_burst: %q
-    max_monthly_bandwidth: %q
-    num_intro_points: %d
-    virtual_port: %d
-  i2p:
-    enabled: %t
-    expose: %t
-    binary: %q
-    sam_address: %q
-    virtual_port: %d
-    inbound_length: %d
-    outbound_length: %d
-    inbound_quantity: %d
-    outbound_quantity: %d
-    signature_type: %d
-    bootstrap_timeout: %d
-`, cfg.Server.Tor.Binary, cfg.Server.Tor.Expose, cfg.Server.Tor.UseNetwork, cfg.Server.Tor.MaxCircuits, cfg.Server.Tor.StartupTimeout, cfg.Server.Tor.CircuitTimeout, cfg.Server.Tor.BootstrapTimeout, cfg.Server.Tor.SafeLogging, cfg.Server.Tor.MaxStreamsPerCircuit, cfg.Server.Tor.CloseCircuitOnStreamLimit, cfg.Server.Tor.BandwidthRate, cfg.Server.Tor.BandwidthBurst, cfg.Server.Tor.MaxMonthlyBandwidth, cfg.Server.Tor.NumIntroPoints, cfg.Server.Tor.VirtualPort, cfg.Server.I2P.Enabled, cfg.Server.I2P.Expose, cfg.Server.I2P.Binary, cfg.Server.I2P.SAMAddress, cfg.Server.I2P.VirtualPort, cfg.Server.I2P.InboundLength, cfg.Server.I2P.OutboundLength, cfg.Server.I2P.InboundQuantity, cfg.Server.I2P.OutboundQuantity, cfg.Server.I2P.SignatureType, cfg.Server.I2P.BootstrapTimeout)
+	torAndI2P := fmt.Sprintf(`tor:
+  enabled: %t
+  binary: %q
+  expose: %t
+  use_network: %t
+  max_circuits: %d
+  startup_timeout: %d
+  circuit_timeout: %d
+  bootstrap_timeout: %d
+  safe_logging: %t
+  max_streams_per_circuit: %d
+  close_circuit_on_stream_limit: %t
+  bandwidth_rate: %q
+  bandwidth_burst: %q
+  max_monthly_bandwidth: %q
+  num_intro_points: %d
+  virtual_port: %d
+
+i2p:
+  enabled: %t
+  expose: %t
+  binary: %q
+  sam_address: %q
+  virtual_port: %d
+  inbound_length: %d
+  outbound_length: %d
+  inbound_quantity: %d
+  outbound_quantity: %d
+  signature_type: %d
+  bootstrap_timeout: %d
+
+`, cfg.Tor.Enabled, cfg.Tor.Binary, cfg.Tor.Expose, cfg.Tor.UseNetwork, cfg.Tor.MaxCircuits, cfg.Tor.StartupTimeout, cfg.Tor.CircuitTimeout, cfg.Tor.BootstrapTimeout, cfg.Tor.SafeLogging, cfg.Tor.MaxStreamsPerCircuit, cfg.Tor.CloseCircuitOnStreamLimit, cfg.Tor.BandwidthRate, cfg.Tor.BandwidthBurst, cfg.Tor.MaxMonthlyBandwidth, cfg.Tor.NumIntroPoints, cfg.Tor.VirtualPort, cfg.I2P.Enabled, cfg.I2P.Expose, cfg.I2P.Binary, cfg.I2P.SAMAddress, cfg.I2P.VirtualPort, cfg.I2P.InboundLength, cfg.I2P.OutboundLength, cfg.I2P.InboundQuantity, cfg.I2P.OutboundQuantity, cfg.I2P.SignatureType, cfg.I2P.BootstrapTimeout)
 	generated = strings.Replace(generated, "\n  scheduler:", fmt.Sprintf("\n  maintenance:\n    self_healing:\n      retry_interval: %s\n      max_attempts: %d\n    cleanup:\n      disk_threshold: %d\n      log_retention_days: %d\n    notify:\n      on_enter: %t\n      on_exit: %t\n\n  scheduler:", cfg.Server.Maintenance.SelfHealing.RetryInterval, cfg.Server.Maintenance.SelfHealing.MaxAttempts, cfg.Server.Maintenance.Cleanup.DiskThreshold, cfg.Server.Maintenance.Cleanup.LogRetentionDays, cfg.Server.Maintenance.Notify.OnEnter, cfg.Server.Maintenance.Notify.OnExit), 1)
 	generated = strings.Replace(generated, "\ncli:\n  binary_download:", fmt.Sprintf("\ndata:\n  security_dir: %q\n  cve:\n    source: %q\n  trivy:\n    enabled: %t\n    source: %q\n\ncli:\n  binary_download:", cfg.Data.SecurityDir, cfg.Data.CVE.Source, cfg.Data.Trivy.Enabled, cfg.Data.Trivy.Source), 1)
 	generated = replaceConfigSection(generated, "\n  notifications:\n", "\n  pages:", "")
 	generated = replaceConfigSection(generated, "\nnotify:\n", "\nweb-ui:", formatNotifyYAML(cfg))
 	generated = replaceConfigSection(generated, "\nweb-ui:\n", "\ncli:\n", formatWebYAML(cfg))
 	generated = strings.Replace(generated, "\nweb:\n", "\n"+torAndI2P+"web:\n", 1)
-	return generated
+	return canonicalizeGeneratedConfig(generated)
 }
 
 func replaceConfigSection(content, startMarker, endMarker, replacement string) string {
@@ -2110,8 +2211,8 @@ func formatNotifyYAML(cfg *Config) string {
 	settings := cfg.Server.Notifications
 	var output strings.Builder
 	output.WriteString("notify:\n  email:\n")
-	output.WriteString(fmt.Sprintf("    smtp_host: %q\n    smtp_port: %d\n    smtp_username: %q\n    smtp_tls: %q\n", settings.Email.SMTP.Host, settings.Email.SMTP.Port, settings.Email.SMTP.Username, settings.Email.SMTP.TLS))
-	output.WriteString(fmt.Sprintf("    from_name: %q\n    from_email: %q\n    reply_to: %q\n", settings.Email.From.Name, settings.Email.From.Email, settings.Email.ReplyTo))
+	fmt.Fprintf(&output, "    smtp_host: %q\n    smtp_port: %d\n    smtp_username: %q\n    smtp_tls: %q\n", settings.Email.SMTP.Host, settings.Email.SMTP.Port, settings.Email.SMTP.Username, settings.Email.SMTP.TLS)
+	fmt.Fprintf(&output, "    from_name: %q\n    from_email: %q\n    reply_to: %q\n", settings.Email.From.Name, settings.Email.From.Email, settings.Email.ReplyTo)
 	events := settings.Email.Events
 	if events == nil {
 		events = DefaultConfig().Server.Notifications.Email.Events
@@ -2122,22 +2223,22 @@ func formatNotifyYAML(cfg *Config) string {
 	}
 	sort.Strings(eventNames)
 	for _, name := range eventNames {
-		output.WriteString(fmt.Sprintf("    events_%s: %t\n", name, events[name]))
+		fmt.Fprintf(&output, "    events_%s: %t\n", name, events[name])
 	}
-	output.WriteString(fmt.Sprintf("  disk_low:\n    enabled: %t\n    threshold_percent: %d\n    repeat: %s\n", bool(settings.DiskLow.Enabled), settings.DiskLow.ThresholdPercent, settings.DiskLow.Repeat))
-	output.WriteString(fmt.Sprintf("  webui:\n    position: %q\n    duration: %d\n    warning_duration: %d\n", cfg.Notify.WebUI.Position, cfg.Notify.WebUI.Duration, cfg.Notify.WebUI.WarningDuration))
+	fmt.Fprintf(&output, "  disk_low:\n    enabled: %t\n    threshold_percent: %d\n    repeat: %s\n", bool(settings.DiskLow.Enabled), settings.DiskLow.ThresholdPercent, settings.DiskLow.Repeat)
+	fmt.Fprintf(&output, "  webui:\n    position: %q\n    duration: %d\n    warning_duration: %d\n", cfg.Notify.WebUI.Position, cfg.Notify.WebUI.Duration, cfg.Notify.WebUI.WarningDuration)
 	return output.String()
 }
 
 func formatWebYAML(cfg *Config) string {
 	var output strings.Builder
 	output.WriteString("web:\n  ui:\n")
-	output.WriteString(fmt.Sprintf("    theme: %q\n    accent: %q\n    logo: %q\n    favicon: %q\n", cfg.WebUI.Theme, cfg.WebUI.Accent, cfg.WebUI.Logo, cfg.WebUI.Favicon))
-	output.WriteString(fmt.Sprintf("  announcements:\n    enabled: %t\n    messages:\n", bool(cfg.WebUI.Notifications.Enabled)))
+	fmt.Fprintf(&output, "    theme: %q\n    accent: %q\n    logo: %q\n    favicon: %q\n", cfg.WebUI.Theme, cfg.WebUI.Accent, cfg.WebUI.Logo, cfg.WebUI.Favicon)
+	fmt.Fprintf(&output, "  announcements:\n    enabled: %t\n    messages:\n", bool(cfg.WebUI.Notifications.Enabled))
 	output.WriteString(formatAnnouncementMessages(cfg.WebUI.Notifications.Announcements))
-	output.WriteString(fmt.Sprintf("  robots:\n    allow: %s\n    deny: %s\n", formatStringSlice(cfg.WebRobots.Allow), formatStringSlice(cfg.WebRobots.Deny)))
-	output.WriteString(fmt.Sprintf("  llms:\n    include_endpoints: %t\n    include_schemas: %t\n    custom_sections: %s\n", cfg.WebLLMS.IncludeEndpoints, cfg.WebLLMS.IncludeSchemas, formatStringSlice(cfg.WebLLMS.CustomSections)))
-	output.WriteString(fmt.Sprintf("  security:\n    admin: %q\n    cors: %q\n    report_url: %q\n    contact: %q\n    policy: %q\n    expires: %q\n    keyservers: %s\n    publish_pgp_key: %t\n", cfg.WebSecurity.Admin, cfg.WebSecurity.CORS, cfg.WebSecurity.ReportURL, cfg.WebSecurity.Contact, cfg.WebSecurity.Policy, cfg.WebSecurity.Expires, formatStringSlice(cfg.WebSecurity.Keyservers), bool(cfg.WebSecurity.PublishPGPKey)))
+	fmt.Fprintf(&output, "  robots:\n    allow: %s\n    deny: %s\n", formatStringSlice(cfg.WebRobots.Allow), formatStringSlice(cfg.WebRobots.Deny))
+	fmt.Fprintf(&output, "  llms:\n    include_endpoints: %t\n    include_schemas: %t\n    custom_sections: %s\n", cfg.WebLLMS.IncludeEndpoints, cfg.WebLLMS.IncludeSchemas, formatStringSlice(cfg.WebLLMS.CustomSections))
+	fmt.Fprintf(&output, "  security:\n    admin: %q\n    cors: %q\n    report_url: %q\n    contact: %q\n    policy: %q\n    expires: %q\n    keyservers: %s\n    publish_pgp_key: %t\n", cfg.WebSecurity.Admin, cfg.WebSecurity.CORS, cfg.WebSecurity.ReportURL, cfg.WebSecurity.Contact, cfg.WebSecurity.Policy, cfg.WebSecurity.Expires, formatStringSlice(cfg.WebSecurity.Keyservers), bool(cfg.WebSecurity.PublishPGPKey))
 	return output.String()
 }
 

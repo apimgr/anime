@@ -89,11 +89,10 @@ start_test_server() {
   mkdir -p "$TEST_DIR/config" "$TEST_DIR/data" "$TEST_DIR/logs" "$TEST_DIR/cache" "$TEST_DIR/backup"
   if [[ ! -f "$TEST_DIR/config/server.yml" ]]; then
     cat >"$TEST_DIR/config/server.yml" <<'EOF'
-server:
-  tor:
-    expose: true
-  i2p:
-    expose: true
+tor:
+  expose: true
+i2p:
+  expose: true
 scheduler:
   tasks:
     geoip_update:

@@ -32,8 +32,8 @@ func (s *Server) StartOverlayListeners(cfg *config.Config, configDir, dataDir, l
 	s.overlayCtx, s.overlayCancel = context.WithCancel(context.Background())
 	s.overlayServers = make(map[*http.Server]struct{})
 	torCtx, i2pCtx := s.overlayCtx, s.overlayCtx
-	s.torManager = tormanager.NewManager(torCtx, cfg.Server.Tor, tormanager.Paths{Config: configDir, Data: dataDir, Logs: logsDir})
-	s.i2pManager = i2pmanager.NewManager(i2pCtx, cfg.Server.I2P, i2pmanager.Paths{Config: configDir, Data: dataDir, Logs: logsDir})
+	s.torManager = tormanager.NewManager(torCtx, cfg.Tor, tormanager.Paths{Config: configDir, Data: dataDir, Logs: logsDir})
+	s.i2pManager = i2pmanager.NewManager(i2pCtx, cfg.I2P, i2pmanager.Paths{Config: configDir, Data: dataDir, Logs: logsDir})
 	torManager, i2pManager := s.torManager, s.i2pManager
 	s.overlayMu.Unlock()
 	go s.watchOverlayListeners(s.overlayCtx, "tor", torManager.BackendChanges())
@@ -180,7 +180,15 @@ func (s *Server) overlayHealth() (bool, bool, string, string, i2pmanager.Status)
 		enabled, running, state, hostname := torHealth()
 		torStatus = tormanager.Status{Enabled: enabled, Running: running, State: state, Hostname: hostname}
 	}
-	return torStatus.Enabled, torStatus.Running, torStatus.State, torStatus.Hostname, i2pStatus
+	torEnabled := torStatus.Enabled
+	i2pEnabled := i2pStatus.Enabled
+	if s.cfg != nil {
+		torEnabled = bool(s.cfg.Tor.Enabled)
+		i2pEnabled = bool(s.cfg.I2P.Enabled)
+	}
+	torStatus.Enabled = torEnabled
+	i2pStatus.Enabled = i2pEnabled
+	return torEnabled, torStatus.Running, torStatus.State, torStatus.Hostname, i2pStatus
 }
 
 // CheckTorHealth restarts the managed Tor process when its monitor reports it unhealthy.

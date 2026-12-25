@@ -38,14 +38,14 @@ Unknown `/.well-known/*` entries return `404`. There is no OAuth/OIDC provider m
 
 No identity provider, payment service, or runtime quote source is enabled. Quotes are embedded in the server binary. The explicit server update command uses GitHub Releases. CLI discovery and downloads use assets provisioned by the operator (or image/package build) in `{data_dir}/cli` by default; the server does not fetch CLI releases. Normal quote and health requests do not call GitHub.
 
-The application starts Tor when its binary is available, and starts I2P according to `server.i2p.enabled` (enabled by default in container mode). Their addresses and health appear on `/server/help` after publication. Tor and I2P are managed by the application; there is no `ENABLE_TOR` toggle.
+The application starts Tor when its binary is available, and starts I2P according to `i2p.enabled` (enabled by default in container mode). Their addresses and health appear on `/server/help` after publication. Tor and I2P are managed by the application; there is no `ENABLE_TOR` toggle.
 
 ## Webhook notifications
 
 The `admin`, `security`, `abuse`, and `general` contact roles accept named
 webhook transports: Telegram, Discord, Slack, Mattermost, Pushover, Gotify,
 and generic HTTPS endpoints. Configure them under
-`server.contact.{role}.webhooks` in `server.d/contact.yml`. On startup, webhook
+`contact.{role}.webhooks` in `server.d/contact.yml`. On startup, webhook
 URLs and their generated 32-byte signing keys are moved to `secrets.yml` with
 mode `0600`; use the sibling `{transport}_secret` value to configure the
 receiving side.

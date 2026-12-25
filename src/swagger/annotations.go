@@ -64,15 +64,15 @@ func Generate() map[string]interface{} {
 	}
 	for _, prefix := range []string{"/server/metrics", "/api/v1/server/metrics", "/api/metrics"} {
 		for _, suffix := range []string{"", "/prometheus", "/grafana", "/loki"} {
-			condition := "server.metrics.enabled"
+			condition := "metrics.enabled"
 			if prefix == "/api/metrics" {
-				condition = "server.metrics.enabled (unversioned alias)"
+				condition = "metrics.enabled (unversioned alias)"
 			}
 			paths[prefix+suffix] = map[string]interface{}{"get": map[string]interface{}{"summary": "Authenticated metrics endpoint", "description": "Metrics endpoints use the configured service-specific credential or the explicit unauthenticated setting.", "x-mounted-when": condition, "responses": map[string]interface{}{"200": map[string]interface{}{"description": "Metrics data"}, "401": map[string]interface{}{"description": "Valid service credential required"}}}}
 		}
 	}
 	for _, suffix := range []string{"", "/prometheus", "/grafana", "/loki"} {
-		paths["/metrics"+suffix] = map[string]interface{}{"get": map[string]interface{}{"summary": "Root metrics endpoint", "description": "Requires server.metrics.root.enabled and the configured service credential or explicit unauthenticated access.", "x-mounted-when": "server.metrics.enabled && server.metrics.root.enabled", "responses": map[string]interface{}{"200": map[string]interface{}{"description": "Metrics data"}, "401": map[string]interface{}{"description": "Valid service credential required"}}}}
+		paths["/metrics"+suffix] = map[string]interface{}{"get": map[string]interface{}{"summary": "Root metrics endpoint", "description": "Requires metrics.root.enabled and the configured service credential or explicit unauthenticated access.", "x-mounted-when": "metrics.enabled && metrics.root.enabled", "responses": map[string]interface{}{"200": map[string]interface{}{"description": "Metrics data"}, "401": map[string]interface{}{"description": "Valid service credential required"}}}}
 	}
 	spec := map[string]interface{}{
 		"openapi": "3.1.0",

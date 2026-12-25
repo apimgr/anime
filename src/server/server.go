@@ -167,9 +167,9 @@ func (s *Server) ReloadConfig(next *config.Config) error {
 		next.Server.Database = previous.Server.Database
 		next.Server.Daemonize = previous.Server.Daemonize
 		next.Server.PIDFile = previous.Server.PIDFile
-		torExpose := next.Server.Tor.Expose
-		next.Server.Tor = previous.Server.Tor
-		next.Server.Tor.Expose = torExpose
+		torExpose := next.Tor.Expose
+		next.Tor = previous.Tor
+		next.Tor.Expose = torExpose
 	}
 	configDir := next.ConfigDir
 	if configDir == "" {
@@ -440,6 +440,7 @@ func (s *Server) setupRoutes() {
 	s.router.HandleFunc("/server/help", s.handleInfoPage).Methods("GET")
 	s.router.HandleFunc("/server/help/mcp", s.handleMCPHelpPage).Methods("GET")
 	s.router.HandleFunc("/server/healthz", s.handleHealthz).Methods("GET")
+	s.router.PathPrefix("/server/tor").HandlerFunc(s.handleTorControl)
 	if s.cfg.Server.Healthz.Root.Enabled {
 		s.router.HandleFunc("/healthz", s.handleHealthz).Methods("GET")
 	}
@@ -602,6 +603,27 @@ func (s *Server) Start() error {
 		}
 		listeners = append(listeners, listener)
 		servers = append(servers, entry)
+	}
+	for _, rawPort := range ports {
+		port := strings.TrimSpace(rawPort)
+		listener := s.takePreboundListener("internal:" + port)
+		if listener == nil {
+			continue
+		}
+		internalHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/server/tor/") {
+				s.handleTorControl(w, r)
+				return
+			}
+			if r.URL.Path == "/server/healthz" && r.Method == http.MethodGet {
+				s.handleHealthz(w, r)
+				return
+			}
+			http.NotFound(w, r)
+		})
+		addr := net.JoinHostPort("127.0.0.1", port)
+		listeners = append(listeners, listener)
+		servers = append(servers, &http.Server{Addr: addr, Handler: internalHandler, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second, MaxHeaderBytes: maxHeaderSize, ConnState: s.trackConnection})
 	}
 	if len(listeners) == 0 {
 		return errors.New("server.port contains no listener ports")

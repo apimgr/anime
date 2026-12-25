@@ -421,7 +421,7 @@
           }
         },
         "summary": "Authenticated metrics endpoint",
-        "x-mounted-when": "server.metrics.enabled (unversioned alias)"
+        "x-mounted-when": "metrics.enabled (unversioned alias)"
       }
     },
     "/api/metrics/grafana": {
@@ -436,7 +436,7 @@
           }
         },
         "summary": "Authenticated metrics endpoint",
-        "x-mounted-when": "server.metrics.enabled (unversioned alias)"
+        "x-mounted-when": "metrics.enabled (unversioned alias)"
       }
     },
     "/api/metrics/loki": {
@@ -451,7 +451,7 @@
           }
         },
         "summary": "Authenticated metrics endpoint",
-        "x-mounted-when": "server.metrics.enabled (unversioned alias)"
+        "x-mounted-when": "metrics.enabled (unversioned alias)"
       }
     },
     "/api/metrics/prometheus": {
@@ -466,7 +466,7 @@
           }
         },
         "summary": "Authenticated metrics endpoint",
-        "x-mounted-when": "server.metrics.enabled (unversioned alias)"
+        "x-mounted-when": "metrics.enabled (unversioned alias)"
       }
     },
     "/api/swagger": {
@@ -894,7 +894,7 @@
           }
         },
         "summary": "Authenticated metrics endpoint",
-        "x-mounted-when": "server.metrics.enabled"
+        "x-mounted-when": "metrics.enabled"
       }
     },
     "/api/v1/server/metrics/grafana": {
@@ -909,7 +909,7 @@
           }
         },
         "summary": "Authenticated metrics endpoint",
-        "x-mounted-when": "server.metrics.enabled"
+        "x-mounted-when": "metrics.enabled"
       }
     },
     "/api/v1/server/metrics/loki": {
@@ -924,7 +924,7 @@
           }
         },
         "summary": "Authenticated metrics endpoint",
-        "x-mounted-when": "server.metrics.enabled"
+        "x-mounted-when": "metrics.enabled"
       }
     },
     "/api/v1/server/metrics/prometheus": {
@@ -939,7 +939,7 @@
           }
         },
         "summary": "Authenticated metrics endpoint",
-        "x-mounted-when": "server.metrics.enabled"
+        "x-mounted-when": "metrics.enabled"
       }
     },
     "/api/v1/server/preferences": {
@@ -1475,7 +1475,7 @@
     },
     "/metrics": {
       "get": {
-        "description": "Requires server.metrics.root.enabled and the configured service credential or explicit unauthenticated access.",
+        "description": "Requires metrics.root.enabled and the configured service credential or explicit unauthenticated access.",
         "responses": {
           "200": {
             "description": "Metrics data"
@@ -1485,12 +1485,12 @@
           }
         },
         "summary": "Root metrics endpoint",
-        "x-mounted-when": "server.metrics.enabled \u0026\u0026 server.metrics.root.enabled"
+        "x-mounted-when": "metrics.enabled \u0026\u0026 metrics.root.enabled"
       }
     },
     "/metrics/grafana": {
       "get": {
-        "description": "Requires server.metrics.root.enabled and the configured service credential or explicit unauthenticated access.",
+        "description": "Requires metrics.root.enabled and the configured service credential or explicit unauthenticated access.",
         "responses": {
           "200": {
             "description": "Metrics data"
@@ -1500,12 +1500,12 @@
           }
         },
         "summary": "Root metrics endpoint",
-        "x-mounted-when": "server.metrics.enabled \u0026\u0026 server.metrics.root.enabled"
+        "x-mounted-when": "metrics.enabled \u0026\u0026 metrics.root.enabled"
       }
     },
     "/metrics/loki": {
       "get": {
-        "description": "Requires server.metrics.root.enabled and the configured service credential or explicit unauthenticated access.",
+        "description": "Requires metrics.root.enabled and the configured service credential or explicit unauthenticated access.",
         "responses": {
           "200": {
             "description": "Metrics data"
@@ -1515,12 +1515,12 @@
           }
         },
         "summary": "Root metrics endpoint",
-        "x-mounted-when": "server.metrics.enabled \u0026\u0026 server.metrics.root.enabled"
+        "x-mounted-when": "metrics.enabled \u0026\u0026 metrics.root.enabled"
       }
     },
     "/metrics/prometheus": {
       "get": {
-        "description": "Requires server.metrics.root.enabled and the configured service credential or explicit unauthenticated access.",
+        "description": "Requires metrics.root.enabled and the configured service credential or explicit unauthenticated access.",
         "responses": {
           "200": {
             "description": "Metrics data"
@@ -1530,7 +1530,7 @@
           }
         },
         "summary": "Root metrics endpoint",
-        "x-mounted-when": "server.metrics.enabled \u0026\u0026 server.metrics.root.enabled"
+        "x-mounted-when": "metrics.enabled \u0026\u0026 metrics.root.enabled"
       }
     },
     "/server/metrics": {
@@ -1545,7 +1545,7 @@
           }
         },
         "summary": "Authenticated metrics endpoint",
-        "x-mounted-when": "server.metrics.enabled"
+        "x-mounted-when": "metrics.enabled"
       }
     },
     "/server/metrics/grafana": {
@@ -1560,7 +1560,7 @@
           }
         },
         "summary": "Authenticated metrics endpoint",
-        "x-mounted-when": "server.metrics.enabled"
+        "x-mounted-when": "metrics.enabled"
       }
     },
     "/server/metrics/loki": {
@@ -1575,7 +1575,7 @@
           }
         },
         "summary": "Authenticated metrics endpoint",
-        "x-mounted-when": "server.metrics.enabled"
+        "x-mounted-when": "metrics.enabled"
       }
     },
     "/server/metrics/prometheus": {
@@ -1590,7 +1590,7 @@
           }
         },
         "summary": "Authenticated metrics endpoint",
-        "x-mounted-when": "server.metrics.enabled"
+        "x-mounted-when": "metrics.enabled"
       }
     }
   }

@@ -37,6 +37,9 @@ func loadOrCreateSecrets(configPath string, cfg *Config) error {
 	} else {
 		needsWrite = true
 	}
+	if expandCanonicalSecrets(values) {
+		needsWrite = true
+	}
 	server := nestedMap(values, "server")
 	token := stringValue(server["token"])
 	if token == "" {
@@ -71,11 +74,11 @@ func loadOrCreateSecrets(configPath string, cfg *Config) error {
 		}
 		secret = base64.StdEncoding.EncodeToString(key)
 		needsWrite = true
-		cfg.GeneratedSecrets = append(cfg.GeneratedSecrets, "server.security.encryption_key")
+		cfg.GeneratedSecrets = append(cfg.GeneratedSecrets, "security.encryption_key")
 	}
 	key, err := base64.StdEncoding.DecodeString(secret)
 	if err != nil || len(key) != 32 {
-		return fmt.Errorf("server.security.encryption_key must be base64-encoded 32-byte key material")
+		return fmt.Errorf("security.encryption_key must be base64-encoded 32-byte key material")
 	}
 	if version == 0 {
 		version = cfg.Server.Security.EncryptionKeyVersion
@@ -241,7 +244,11 @@ func loadOrCreateSecrets(configPath string, cfg *Config) error {
 			}
 			token = generated
 			needsWrite = true
-			cfg.GeneratedSecrets = append(cfg.GeneratedSecrets, "server.metrics.auth.tokens."+item.name)
+			if item.name == "loki" {
+				cfg.GeneratedSecrets = append(cfg.GeneratedSecrets, "metrics.loki.token.pull")
+			} else {
+				cfg.GeneratedSecrets = append(cfg.GeneratedSecrets, "metrics."+item.name+".token")
+			}
 		}
 		if stringValue(tokens[item.name]) != token {
 			needsWrite = true
@@ -279,10 +286,21 @@ func loadOrCreateSecrets(configPath string, cfg *Config) error {
 		{name: "abuse", cfg: &cfg.Server.Contact.Abuse.Webhooks},
 		{name: "general", cfg: &cfg.Server.Contact.General.Webhooks},
 	} {
-		configuredURLs := role.cfg.URLs
+		configuredURLs := make(map[string]string, len(role.cfg.URLs))
+		for name, webhookURL := range role.cfg.URLs {
+			configuredURLs[name] = webhookURL
+		}
 		configuredSecrets := role.cfg.Secrets
 		roleValues := nestedMap(contactValues, role.name)
 		storedWebhooks := nestedMap(roleValues, "webhooks")
+		for name, value := range storedWebhooks {
+			if strings.HasSuffix(name, "_secret") || configuredURLs[name] != "" {
+				continue
+			}
+			if webhookURL := stringValue(value); webhookURL != "" {
+				configuredURLs[name] = webhookURL
+			}
+		}
 		urls := make(map[string]string)
 		secrets := make(map[string]string)
 		for name, configuredURL := range configuredURLs {
@@ -304,7 +322,7 @@ func loadOrCreateSecrets(configPath string, cfg *Config) error {
 				secret = configuredSecrets[name]
 			}
 			if secret != "" && !validWebhookSecret(secret) {
-				log.Printf("config.invalid_secret path=server.contact.%s.webhooks.%s_secret", role.name, name)
+				log.Printf("config.invalid_secret path=contact.%s.webhooks_%s_secret", role.name, name)
 				secret = ""
 			}
 			if secret == "" {
@@ -313,7 +331,7 @@ func loadOrCreateSecrets(configPath string, cfg *Config) error {
 					return fmt.Errorf("generate %s webhook secret: %w", name, err)
 				}
 				secret = base64.RawURLEncoding.EncodeToString(value)
-				cfg.GeneratedSecrets = append(cfg.GeneratedSecrets, "server.contact."+role.name+".webhooks."+name+"_secret")
+				cfg.GeneratedSecrets = append(cfg.GeneratedSecrets, "contact."+role.name+".webhooks_"+name+"_secret")
 			}
 			secrets[name] = secret
 			if stringValue(storedWebhooks[secretKey]) != secret {
@@ -341,7 +359,7 @@ func loadOrCreateSecrets(configPath string, cfg *Config) error {
 				secretKey := name + "_secret"
 				secret := stringValue(storedWebhooks[secretKey])
 				if secret != "" && !validWebhookSecret(secret) {
-					log.Printf("config.invalid_secret path=server.contact.%s.webhooks.%s_secret", role.name, name)
+					log.Printf("config.invalid_secret path=contact.%s.webhooks_%s_secret", role.name, name)
 					secret = ""
 				}
 				if secret == "" {
@@ -350,7 +368,7 @@ func loadOrCreateSecrets(configPath string, cfg *Config) error {
 						return fmt.Errorf("generate %s webhook secret: %w", name, err)
 					}
 					secret = base64.RawURLEncoding.EncodeToString(generated)
-					cfg.GeneratedSecrets = append(cfg.GeneratedSecrets, "server.contact."+role.name+".webhooks."+secretKey)
+					cfg.GeneratedSecrets = append(cfg.GeneratedSecrets, "contact."+role.name+".webhooks_"+secretKey)
 					storedWebhooks[secretKey] = secret
 					needsWrite = true
 				}
@@ -372,8 +390,61 @@ func loadOrCreateSecrets(configPath string, cfg *Config) error {
 	security["encryption_key"] = secret
 	security["encryption_key_version"] = version
 	server["security"] = security
+	database := nestedMap(server, "database")
+	databaseToken := stringValue(database["token"])
+	if databaseToken == "" {
+		databaseToken = cfg.Server.Database.Token
+	}
+	databaseURL := stringValue(database["url"])
+	if databaseURL == "" {
+		databaseURL = cfg.Server.Database.URL
+	}
+	if databaseURL != "" {
+		if parsed, parseErr := url.Parse(databaseURL); parseErr == nil {
+			query := parsed.Query()
+			urlToken := query.Get("authToken")
+			if urlToken == "" {
+				urlToken = query.Get("auth_token")
+			}
+			if urlToken == "" {
+				urlToken = query.Get("jwt")
+			}
+			if databaseToken == "" && urlToken != "" {
+				databaseToken = urlToken
+			}
+			if urlToken != "" {
+				query.Del("authToken")
+				query.Del("auth_token")
+				query.Del("jwt")
+				parsed.RawQuery = query.Encode()
+				databaseURL = parsed.String()
+				needsWrite = true
+			}
+		}
+	}
+	databasePassword := stringValue(database["password"])
+	if databasePassword == "" {
+		databasePassword = cfg.Server.Database.Password
+	}
+	if databaseToken != "" {
+		database["token"] = databaseToken
+		needsWrite = true
+	}
+	if databasePassword != "" {
+		database["password"] = databasePassword
+		needsWrite = true
+	}
+	if databaseURL != "" && cacheURLHasCredential(databaseURL) {
+		database["url"] = databaseURL
+		needsWrite = true
+	}
+	cfg.Server.Database.Token = databaseToken
+	cfg.Server.Database.Password = databasePassword
+	cfg.Server.Database.URL = databaseURL
+	server["database"] = database
 	values["server"] = server
 	if needsWrite {
+		canonicalizeSecrets(values)
 		if err := writeSecretsFile(path, values); err != nil {
 			return err
 		}
@@ -463,11 +534,14 @@ func removeSecretsFromConfigFile(path string) error {
 	if server == nil {
 		server = make(map[string]interface{})
 	}
-	security, ok := server["security"].(map[string]interface{})
 	secretMoved := false
 	if _, present := server["token"]; present {
 		delete(server, "token")
 		secretMoved = true
+	}
+	security, ok := server["security"].(map[string]interface{})
+	if !ok {
+		security, ok = values["security"].(map[string]interface{})
 	}
 	if ok {
 		_, hasKey := security["encryption_key"]
@@ -477,6 +551,7 @@ func removeSecretsFromConfigFile(path string) error {
 		delete(security, "encryption_key_version")
 		if len(security) == 0 {
 			delete(server, "security")
+			delete(values, "security")
 		}
 	}
 	if notifications, exists := server["notifications"].(map[string]interface{}); exists {
@@ -498,7 +573,28 @@ func removeSecretsFromConfigFile(path string) error {
 			}
 		}
 	}
-	if cache, exists := server["cache"].(map[string]interface{}); exists {
+	if notify, exists := values["notify"].(map[string]interface{}); exists {
+		if email, exists := notify["email"].(map[string]interface{}); exists {
+			if _, present := email["smtp_password"]; present {
+				delete(email, "smtp_password")
+				secretMoved = true
+			}
+			if smtp, exists := email["smtp"].(map[string]interface{}); exists {
+				if _, present := smtp["password"]; present {
+					delete(smtp, "password")
+					secretMoved = true
+				}
+				if len(smtp) == 0 {
+					delete(email, "smtp")
+				}
+			}
+		}
+	}
+	cache, exists := values["cache"].(map[string]interface{})
+	if !exists {
+		cache, exists = server["cache"].(map[string]interface{})
+	}
+	if exists {
 		if _, present := cache["password"]; present {
 			delete(cache, "password")
 			secretMoved = true
@@ -509,9 +605,14 @@ func removeSecretsFromConfigFile(path string) error {
 		}
 		if len(cache) == 0 {
 			delete(server, "cache")
+			delete(values, "cache")
 		}
 	}
-	if pages, exists := server["pages"].(map[string]interface{}); exists {
+	pages, exists := values["page"].(map[string]interface{})
+	if !exists {
+		pages, exists = server["pages"].(map[string]interface{})
+	}
+	if exists {
 		if contact, exists := pages["contact"].(map[string]interface{}); exists {
 			if _, present := contact["captcha_secret_key"]; present {
 				delete(contact, "captcha_secret_key")
@@ -522,10 +623,23 @@ func removeSecretsFromConfigFile(path string) error {
 			}
 			if len(pages) == 0 {
 				delete(server, "pages")
+				delete(values, "page")
 			}
 		}
 	}
-	if metrics, exists := server["metrics"].(map[string]interface{}); exists {
+	metrics, exists := values["metrics"].(map[string]interface{})
+	if !exists {
+		metrics, exists = server["metrics"].(map[string]interface{})
+	}
+	if exists {
+		for _, service := range []string{"prometheus", "grafana"} {
+			if serviceConfig, ok := metrics[service].(map[string]interface{}); ok {
+				if _, present := serviceConfig["token"]; present {
+					delete(serviceConfig, "token")
+					secretMoved = true
+				}
+			}
+		}
 		if auth, exists := metrics["auth"].(map[string]interface{}); exists {
 			if tokens, exists := auth["tokens"].(map[string]interface{}); exists {
 				for _, key := range []string{"prometheus", "grafana", "loki"} {
@@ -544,18 +658,34 @@ func removeSecretsFromConfigFile(path string) error {
 		}
 		if len(metrics) == 0 {
 			delete(server, "metrics")
+			delete(values, "metrics")
 		}
 	}
-	if backup, exists := server["backup"].(map[string]interface{}); exists {
+	backup, exists := values["backup"].(map[string]interface{})
+	if !exists {
+		backup, exists = server["backup"].(map[string]interface{})
+	}
+	if exists {
 		if _, present := backup["encryption_password"]; present {
 			delete(backup, "encryption_password")
 			secretMoved = true
 		}
+		if encryption, ok := backup["encryption"].(map[string]interface{}); ok {
+			if _, present := encryption["password"]; present {
+				delete(encryption, "password")
+				secretMoved = true
+			}
+		}
 		if len(backup) == 0 {
 			delete(server, "backup")
+			delete(values, "backup")
 		}
 	}
-	if ssl, exists := server["ssl"].(map[string]interface{}); exists {
+	ssl, exists := values["ssl"].(map[string]interface{})
+	if !exists {
+		ssl, exists = server["ssl"].(map[string]interface{})
+	}
+	if exists {
 		if letsencrypt, exists := ssl["letsencrypt"].(map[string]interface{}); exists {
 			if _, present := letsencrypt["dns_credentials"]; present {
 				delete(letsencrypt, "dns_credentials")
@@ -566,15 +696,26 @@ func removeSecretsFromConfigFile(path string) error {
 			}
 			if len(ssl) == 0 {
 				delete(server, "ssl")
+				delete(values, "ssl")
 			}
 		}
 	}
-	if contact, exists := server["contact"].(map[string]interface{}); exists {
+	contact, exists := values["contact"].(map[string]interface{})
+	if !exists {
+		contact, exists = server["contact"].(map[string]interface{})
+	}
+	if exists {
 		for _, role := range []string{"admin", "security", "abuse", "general"} {
 			if roleValues, exists := contact[role].(map[string]interface{}); exists {
 				if _, present := roleValues["webhooks"]; present {
 					delete(roleValues, "webhooks")
 					secretMoved = true
+				}
+				for key := range roleValues {
+					if strings.HasPrefix(key, "webhooks_") {
+						delete(roleValues, key)
+						secretMoved = true
+					}
 				}
 				if len(roleValues) == 0 {
 					delete(contact, role)
@@ -583,6 +724,7 @@ func removeSecretsFromConfigFile(path string) error {
 		}
 		if len(contact) == 0 {
 			delete(server, "contact")
+			delete(values, "contact")
 		}
 	}
 	if data, exists := values["data"].(map[string]interface{}); exists {
@@ -599,6 +741,18 @@ func removeSecretsFromConfigFile(path string) error {
 			}
 		}
 	}
+	for _, database := range []map[string]interface{}{serverDatabaseMap(server), mappingValueMap(values, "db")} {
+		for _, key := range []string{"password", "token"} {
+			if _, present := database[key]; present {
+				delete(database, key)
+				secretMoved = true
+			}
+		}
+		if value, present := database["url"]; present && cacheURLHasCredential(stringValue(value)) {
+			delete(database, "url")
+			secretMoved = true
+		}
+	}
 	if !secretMoved {
 		return nil
 	}
@@ -606,10 +760,23 @@ func removeSecretsFromConfigFile(path string) error {
 	if err != nil {
 		return fmt.Errorf("encode migrated main config: %w", err)
 	}
+	if err := writeConfigBackup(path, data); err != nil {
+		return fmt.Errorf("back up config before moving secrets: %w", err)
+	}
 	if err := writePrivateAtomic(path, content); err != nil {
 		return fmt.Errorf("write migrated main config: %w", err)
 	}
 	return nil
+}
+
+func serverDatabaseMap(server map[string]interface{}) map[string]interface{} {
+	database, _ := server["database"].(map[string]interface{})
+	return database
+}
+
+func mappingValueMap(values map[string]interface{}, key string) map[string]interface{} {
+	value, _ := values[key].(map[string]interface{})
+	return value
 }
 
 func nestedMap(parent map[string]interface{}, key string) map[string]interface{} {
@@ -619,6 +786,220 @@ func nestedMap(parent map[string]interface{}, key string) map[string]interface{}
 	child := make(map[string]interface{})
 	parent[key] = child
 	return child
+}
+
+func expandCanonicalSecrets(values map[string]interface{}) bool {
+	server := nestedMap(values, "server")
+	changed := false
+	for _, section := range []struct{ canonical, legacy string }{
+		{"security", "security"}, {"ssl", "ssl"}, {"notify", "notifications"},
+		{"cache", "cache"}, {"page", "pages"}, {"metrics", "metrics"},
+		{"backup", "backup"}, {"contact", "contact"}, {"db", "database"},
+	} {
+		canonical, ok := values[section.canonical].(map[string]interface{})
+		if !ok {
+			continue
+		}
+		legacy := nestedMap(server, section.legacy)
+		mergeConfigMaps(legacy, canonical)
+		server[section.legacy] = legacy
+		delete(values, section.canonical)
+		changed = true
+	}
+	if notify, ok := server["notifications"].(map[string]interface{}); ok {
+		email := nestedMap(notify, "email")
+		if smtpPassword, exists := email["smtp_password"]; exists {
+			smtp := nestedMap(email, "smtp")
+			if _, present := smtp["password"]; !present {
+				smtp["password"] = smtpPassword
+			}
+			delete(email, "smtp_password")
+			changed = true
+		}
+	}
+	if metrics, ok := server["metrics"].(map[string]interface{}); ok {
+		auth := nestedMap(metrics, "auth")
+		tokens := nestedMap(auth, "tokens")
+		for _, service := range []string{"prometheus", "grafana", "loki"} {
+			serviceValues, ok := metrics[service].(map[string]interface{})
+			if !ok {
+				continue
+			}
+			field := "token"
+			if service == "loki" {
+				field = "token_pull"
+			}
+			if value, exists := serviceValues[field]; exists {
+				if _, present := tokens[service]; !present {
+					tokens[service] = value
+				}
+				delete(serviceValues, field)
+				if len(serviceValues) == 0 {
+					delete(metrics, service)
+				}
+				changed = true
+			}
+		}
+	}
+	if backup, ok := server["backup"].(map[string]interface{}); ok {
+		if encryption, ok := backup["encryption"].(map[string]interface{}); ok {
+			if password, exists := encryption["password"]; exists {
+				if _, present := backup["encryption_password"]; !present {
+					backup["encryption_password"] = password
+				}
+				delete(encryption, "password")
+			}
+			if len(encryption) == 0 {
+				delete(backup, "encryption")
+			}
+			changed = true
+		}
+	}
+	if contact, ok := server["contact"].(map[string]interface{}); ok {
+		for _, roleName := range []string{"admin", "security", "abuse", "general"} {
+			role, ok := contact[roleName].(map[string]interface{})
+			if !ok {
+				continue
+			}
+			webhooks := nestedMap(role, "webhooks")
+			for name, value := range role {
+				if strings.HasPrefix(name, "webhooks_") {
+					if _, present := webhooks[strings.TrimPrefix(name, "webhooks_")]; !present {
+						webhooks[strings.TrimPrefix(name, "webhooks_")] = value
+					}
+					delete(role, name)
+				}
+			}
+			changed = true
+		}
+	}
+	values["server"] = server
+	return changed
+}
+
+func canonicalizeSecrets(values map[string]interface{}) {
+	server, ok := values["server"].(map[string]interface{})
+	if !ok {
+		return
+	}
+	output := make(map[string]interface{})
+	if token := stringValue(server["token"]); token != "" {
+		output["server"] = map[string]interface{}{"token": token}
+	}
+	if security, ok := server["security"].(map[string]interface{}); ok {
+		secret := make(map[string]interface{})
+		for _, key := range []string{"encryption_key", "encryption_key_version"} {
+			if value, exists := security[key]; exists {
+				secret[key] = value
+			}
+		}
+		if len(secret) > 0 {
+			output["security"] = secret
+		}
+	}
+	if notifications, ok := server["notifications"].(map[string]interface{}); ok {
+		if email, ok := notifications["email"].(map[string]interface{}); ok {
+			if smtp, ok := email["smtp"].(map[string]interface{}); ok && stringValue(smtp["password"]) != "" {
+				output["notify"] = map[string]interface{}{"email": map[string]interface{}{"smtp_password": smtp["password"]}}
+			}
+		}
+	}
+	if ssl, ok := server["ssl"].(map[string]interface{}); ok {
+		if letsencrypt, ok := ssl["letsencrypt"].(map[string]interface{}); ok {
+			if credentials, ok := letsencrypt["dns_credentials"].(map[string]interface{}); ok {
+				filtered := make(map[string]interface{})
+				for name, value := range credentials {
+					if name != "DNSUPDATE_TSIG_FILE" && stringValue(value) != "" {
+						filtered[name] = value
+					}
+				}
+				if len(filtered) > 0 {
+					output["ssl"] = map[string]interface{}{"letsencrypt": map[string]interface{}{"dns_credentials": filtered}}
+				}
+			}
+		}
+	}
+	if cache, ok := server["cache"].(map[string]interface{}); ok {
+		secret := make(map[string]interface{})
+		if value := stringValue(cache["password"]); value != "" {
+			secret["password"] = value
+		}
+		if value := stringValue(cache["url"]); value != "" && cacheURLHasCredential(value) {
+			secret["url"] = value
+		}
+		if len(secret) > 0 {
+			output["cache"] = secret
+		}
+	}
+	if database, ok := server["database"].(map[string]interface{}); ok {
+		secret := make(map[string]interface{})
+		for _, key := range []string{"password", "token"} {
+			if value := stringValue(database[key]); value != "" {
+				secret[key] = value
+			}
+		}
+		if value := stringValue(database["url"]); value != "" && cacheURLHasCredential(value) {
+			secret["url"] = value
+		}
+		if len(secret) > 0 {
+			output["db"] = secret
+		}
+	}
+	if pages, ok := server["pages"].(map[string]interface{}); ok {
+		if contact, ok := pages["contact"].(map[string]interface{}); ok && stringValue(contact["captcha_secret_key"]) != "" {
+			output["page"] = map[string]interface{}{"contact": map[string]interface{}{"captcha_secret_key": contact["captcha_secret_key"]}}
+		}
+	}
+	if metrics, ok := server["metrics"].(map[string]interface{}); ok {
+		if auth, ok := metrics["auth"].(map[string]interface{}); ok {
+			if tokens, ok := auth["tokens"].(map[string]interface{}); ok {
+				secrets := make(map[string]interface{})
+				for _, service := range []string{"prometheus", "grafana"} {
+					if value := stringValue(tokens[service]); value != "" {
+						secrets[service] = map[string]interface{}{"token": value}
+					}
+				}
+				if value := stringValue(tokens["loki"]); value != "" {
+					secrets["loki"] = map[string]interface{}{"token": map[string]interface{}{"pull": value}}
+				}
+				if len(secrets) > 0 {
+					output["metrics"] = secrets
+				}
+			}
+		}
+	}
+	if backup, ok := server["backup"].(map[string]interface{}); ok && stringValue(backup["encryption_password"]) != "" {
+		output["backup"] = map[string]interface{}{"encryption": map[string]interface{}{"password": backup["encryption_password"]}}
+	}
+	if contact, ok := server["contact"].(map[string]interface{}); ok {
+		webhooks := make(map[string]interface{})
+		for _, roleName := range []string{"admin", "security", "abuse", "general"} {
+			role, ok := contact[roleName].(map[string]interface{})
+			if !ok {
+				continue
+			}
+			stored, ok := role["webhooks"].(map[string]interface{})
+			if !ok {
+				continue
+			}
+			flat := make(map[string]interface{})
+			for name, value := range stored {
+				flat["webhooks_"+name] = value
+			}
+			if len(flat) > 0 {
+				webhooks[roleName] = flat
+			}
+		}
+		if len(webhooks) > 0 {
+			output["contact"] = webhooks
+		}
+	}
+	for key := range values {
+		delete(values, key)
+	}
+	for key, value := range output {
+		values[key] = value
+	}
 }
 
 func encryptConfigSecret(key []byte, plaintext string) (string, error) {

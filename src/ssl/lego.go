@@ -412,7 +412,7 @@ func (m *Manager) configureChallenge(client *lego.Client) error {
 	case "dns-01", "dns01", "dns":
 		providerName := strings.TrimSpace(m.config.LetsEncrypt.DNSProvider)
 		if providerName == "" {
-			return errors.New("DNS-01 requires server.ssl.letsencrypt.dns_provider")
+			return errors.New("DNS-01 requires ssl.letsencrypt.dns_provider")
 		}
 		dnsEnvironmentMu.Lock()
 		defer dnsEnvironmentMu.Unlock()

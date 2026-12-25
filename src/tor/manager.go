@@ -27,8 +27,9 @@ import (
 	"golang.org/x/net/proxy"
 )
 
-// Config contains the settings accepted under server.tor.
+// Config contains the settings accepted under tor.
 type Config struct {
+	Enabled                   bool   `yaml:"enabled" json:"enabled"`
 	Binary                    string `yaml:"binary" json:"binary"`
 	Expose                    bool   `yaml:"expose" json:"expose"`
 	UseNetwork                bool   `yaml:"use_network" json:"use_network"`
@@ -59,13 +60,14 @@ type Status struct {
 	PID                int
 	Version            string
 	CircuitEstablished bool
+	Vanity             VanityStatus `json:"vanity"`
 }
 
 var ErrTorBinaryUnavailable = errors.New("tor binary not found; hidden service disabled")
 
 // DefaultConfig returns the documented Tor defaults.
 func DefaultConfig() Config {
-	return Config{MaxCircuits: 32, StartupTimeout: 60, CircuitTimeout: 60, BootstrapTimeout: 180, SafeLogging: true, MaxStreamsPerCircuit: 100, CloseCircuitOnStreamLimit: true, BandwidthRate: "1 MB", BandwidthBurst: "2 MB", MaxMonthlyBandwidth: "100 GB", NumIntroPoints: 3, VirtualPort: 80}
+	return Config{Enabled: true, MaxCircuits: 32, StartupTimeout: 60, CircuitTimeout: 60, BootstrapTimeout: 180, SafeLogging: true, MaxStreamsPerCircuit: 100, CloseCircuitOnStreamLimit: true, BandwidthRate: "1 MB", BandwidthBurst: "2 MB", MaxMonthlyBandwidth: "100 GB", NumIntroPoints: 3, VirtualPort: 80}
 }
 
 // Validate rejects out-of-range settings before a process is started.
@@ -144,6 +146,7 @@ type Manager struct {
 	started        bool
 	recovering     bool
 	generation     uint64
+	vanity         *vanitySearch
 }
 
 // NewManager creates a manager. Tor directories are always derived from Paths.
@@ -167,6 +170,11 @@ func (m *Manager) Start() error {
 		return nil
 	}
 	m.started = true
+	if !m.cfg.Enabled {
+		m.status = Status{State: "disabled"}
+		m.mu.Unlock()
+		return nil
+	}
 	m.status = Status{Enabled: true, State: "starting"}
 	m.mu.Unlock()
 	go m.retryStart()
@@ -213,7 +221,14 @@ func (m *Manager) retryStart() {
 }
 
 // Status returns a race-safe snapshot using the fixed health vocabulary.
-func (m *Manager) Status() Status { m.mu.RLock(); defer m.mu.RUnlock(); return m.status }
+func (m *Manager) Status() Status {
+	m.mu.RLock()
+	status := m.status
+	search := m.vanity
+	m.mu.RUnlock()
+	status.Vanity = search.snapshot(m.candidateAddresses())
+	return status
+}
 
 // OnionAddress returns the currently published onion hostname, if healthy.
 func (m *Manager) OnionAddress() string { return m.Status().Hostname }
@@ -505,6 +520,10 @@ func (m *Manager) Close() error {
 	m.closed = true
 	m.generation++
 	m.cancel()
+	if m.vanity != nil {
+		m.vanity.cancel()
+		m.vanity = nil
+	}
 	s := m.svc
 	m.svc = nil
 	m.backend = nil

@@ -28,7 +28,7 @@ func TestOpenCreatesSQLiteSchemaIdempotently(t *testing.T) {
 	if err := EnsureSchema(context.Background(), db.SQL); err != nil {
 		t.Fatalf("second schema initialization failed: %v", err)
 	}
-	for _, table := range []string{"config", "config_meta", "rate_limits", "audit_log", "scheduler_tasks", "scheduler_history", "backups", "owners", "api_tokens", "security_pgp_lock"} {
+	for _, table := range []string{"config", "config_meta", "rate_limits", "audit_log", "scheduler_tasks", "scheduler_history", "update_check_state", "backups", "owners", "api_tokens", "security_pgp_lock"} {
 		var found string
 		if err := db.SQL.QueryRow("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", table).Scan(&found); err != nil {
 			t.Errorf("schema missing table %q: %v", table, err)
@@ -100,7 +100,17 @@ func TestNormalizeDriverAliases(t *testing.T) {
 }
 
 func TestOpenLibSQLRequiresAuthenticationToken(t *testing.T) {
-	if _, err := openLibSQL("libsql://example.invalid"); err == nil {
+	if _, err := openLibSQL("libsql://example.invalid", ""); err == nil {
 		t.Fatal("openLibSQL accepted a URL without an authentication token")
+	}
+}
+
+func TestOpenLibSQLAcceptsTokenFromConfiguration(t *testing.T) {
+	db, err := openLibSQL("libsql://example.invalid", "configured-token")
+	if err != nil {
+		t.Fatalf("openLibSQL rejected configured db.token: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close libSQL connector: %v", err)
 	}
 }

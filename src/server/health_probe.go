@@ -310,7 +310,7 @@ func (s *Server) RefreshHealth() {
 	checks.torEnabled, checks.torRunning, checks.torState = torEnabled, torRunning, normalizedTorState(torState)
 	checks.torStatus = normalizedTorStatus(torEnabled, torRunning, torState)
 	checks.torHostname = ""
-	if s.cfg != nil && s.cfg.Server.Tor.Expose {
+	if s.cfg != nil && s.cfg.Tor.Expose {
 		checks.torHostname = torHostname
 	}
 	checks.i2pEnabled, checks.i2pRunning = overlay.Enabled, overlay.Running
@@ -322,7 +322,7 @@ func (s *Server) RefreshHealth() {
 	if checks.i2pProvider == "" {
 		checks.i2pProvider = "none"
 	}
-	if s.cfg != nil && s.cfg.Server.I2P.Expose {
+	if s.cfg != nil && s.cfg.I2P.Expose {
 		checks.i2pHostname = overlay.Hostname
 	}
 	if s.requestStats != nil {
@@ -544,10 +544,10 @@ func (s *Server) cachedCoreHealth() coreHealthChecks {
 	checks.maintenanceInfo = cloneHealthMaintenance(s.maintenanceInfo)
 	s.maintenanceMu.RUnlock()
 	checks.shuttingDown = s.shuttingDown.Load()
-	if s.cfg == nil || !s.cfg.Server.Tor.Expose {
+	if s.cfg == nil || !s.cfg.Tor.Expose {
 		checks.torHostname = ""
 	}
-	if s.cfg == nil || !s.cfg.Server.I2P.Expose {
+	if s.cfg == nil || !s.cfg.I2P.Expose {
 		checks.i2pHostname = ""
 	}
 	if time.Since(checks.updated) > time.Minute {

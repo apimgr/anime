@@ -160,7 +160,7 @@ func retentionSizeCap(value, directory string) (int64, error) {
 	if strings.HasSuffix(value, "%") {
 		percentage, err := strconv.ParseFloat(strings.TrimSuffix(value, "%"), 64)
 		if err != nil || percentage <= 0 || percentage > 100 {
-			return 0, fmt.Errorf("invalid server.backup.retention.max_total_size %q", value)
+			return 0, fmt.Errorf("invalid backup.retention.max_total_size %q", value)
 		}
 		usage, err := disk.Usage(directory)
 		if err != nil {

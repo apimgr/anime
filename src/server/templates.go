@@ -109,7 +109,7 @@ func (s *Server) renderPageWithStatus(w http.ResponseWriter, r *http.Request, da
 		data["OfflineCacheKey"] = cacheKey
 	}
 	stamp := assetStamp()
-	if status >= 200 && status < 300 && r.Method == http.MethodGet && versionPurgeEligible(r) && s.cfg != nil && s.cfg.Server.Tor.Expose && !s.isOverlayRequest(r, "tor") && s.torManager != nil {
+	if status >= 200 && status < 300 && r.Method == http.MethodGet && versionPurgeEligible(r) && s.cfg != nil && s.cfg.Tor.Expose && !s.isOverlayRequest(r, "tor") && s.torManager != nil {
 		if hostname := s.torManager.OnionAddress(); hostname != "" {
 			w.Header().Set("Onion-Location", "http://"+hostname+r.URL.RequestURI())
 		}
@@ -223,7 +223,7 @@ func (s *Server) renderPageBody(r *http.Request, data map[string]interface{}) ([
 	data["I2PRunning"] = false
 	data["I2PExpose"] = false
 	data["I2PAddress"] = ""
-	if s.cfg != nil && s.cfg.Server.Tor.Expose && s.torManager != nil {
+	if s.cfg != nil && s.cfg.Tor.Expose && s.torManager != nil {
 		status := s.torManager.Status()
 		data["TorEnabled"] = status.Enabled
 		data["TorRunning"] = status.Running
@@ -232,11 +232,11 @@ func (s *Server) renderPageBody(r *http.Request, data map[string]interface{}) ([
 			data["TorURL"] = "http://" + hostname
 		}
 	}
-	if s.cfg != nil && s.cfg.Server.I2P.Expose && s.i2pManager != nil {
+	if s.cfg != nil && s.cfg.I2P.Expose && s.i2pManager != nil {
 		status := s.i2pManager.Status()
 		data["I2PEnabled"] = status.Enabled
 		data["I2PRunning"] = status.Running
-		data["I2PExpose"] = s.cfg.Server.I2P.Expose
+		data["I2PExpose"] = s.cfg.I2P.Expose
 		if hostname := status.Hostname; hostname != "" {
 			data["I2PAddress"] = hostname
 			data["I2PURL"] = "http://" + hostname

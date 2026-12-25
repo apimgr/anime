@@ -316,3 +316,30 @@ func TestPublishBackendKeepsOnlyLatestListener(t *testing.T) {
 		t.Fatal("backend change was not published")
 	}
 }
+
+func TestVanitySearchWritesTorCompatibleCandidate(t *testing.T) {
+	dir := t.TempDir()
+	manager := NewManager(context.Background(), DefaultConfig(), Paths{Data: dir})
+	if err := manager.StartVanity("a", 1); err != nil {
+		t.Fatalf("StartVanity() error = %v", err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		status := manager.Status().Vanity
+		if len(status.Candidates) == 1 {
+			candidateDir := filepath.Join(dir, "tor", "vanity", status.Candidates[0])
+			for _, name := range []string{"hs_ed25519_secret_key", "hs_ed25519_public_key", "hostname"} {
+				info, err := os.Stat(filepath.Join(candidateDir, name))
+				if err != nil || info.Mode().Perm() != 0600 {
+					t.Fatalf("candidate file %s mode/error = %v, %v", name, info, err)
+				}
+			}
+			if status.State != "found" || !strings.HasPrefix(strings.TrimSuffix(status.Candidates[0], ".onion"), "a") {
+				t.Fatalf("unexpected vanity status: %+v", status)
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("vanity search did not produce a candidate before timeout")
+}

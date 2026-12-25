@@ -237,7 +237,7 @@ func restoreExternalTLS(configStage, configDestination string) error {
 	}
 	ssl, ok := server["ssl"].(map[string]interface{})
 	if !ok {
-		return errors.New("restored server.yml has no server.ssl mapping for TLS path rewrite")
+		return errors.New("restored server.yml has no ssl mapping for TLS path rewrite")
 	}
 	if cert, ok := paths["cert"]; ok {
 		ssl["cert"] = cert

@@ -15,30 +15,27 @@ timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck --netwo
   -v "$TEST_DIR/bin:/app:ro" alpine:latest /app/anime --version
 mkdir -p "$TEST_DIR/config"
 cat >"$TEST_DIR/config/server.yml" <<'EOF'
-server:
-  tor:
-    expose: true
-  i2p:
-    expose: true
-  rate_limit:
-    read:
-      requests: 1000000
-      window: 60
-    write:
-      requests: 1000000
-      window: 60
-    health:
-      requests: 1000000
-      window: 60
-    strict:
-      requests: 1000000
-      window: 900
-    auth_failures:
-      requests: 1000000
-      window: 900
-    global_burst: 2000000
-  scheduler:
-    enabled: false
+tor:
+  expose: true
+i2p:
+  expose: true
+limit:
+  read:
+    requests: 1000000
+    window: 60
+  write:
+    requests: 1000000
+    window: 60
+  health:
+    requests: 1000000
+    window: 60
+  strict:
+    requests: 1000000
+    window: 900
+  auth_failures:
+    requests: 1000000
+    window: 900
+  global_burst: 2000000
 EOF
 start_test_server
 

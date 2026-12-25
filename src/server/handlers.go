@@ -870,10 +870,10 @@ func (s *Server) handleInfoPage(w http.ResponseWriter, r *http.Request) {
 	torEnabled, torRunning, torStatus, torHostname, i2pStatus := s.overlayHealth()
 	torLifecycle := normalizedTorState(torStatus)
 	torStatus = normalizedTorStatus(torEnabled, torRunning, torStatus)
-	if s.cfg == nil || !s.cfg.Server.Tor.Expose {
+	if s.cfg == nil || !s.cfg.Tor.Expose {
 		torHostname = ""
 	}
-	if s.cfg == nil || !s.cfg.Server.I2P.Expose {
+	if s.cfg == nil || !s.cfg.I2P.Expose {
 		i2pStatus.Hostname = ""
 	}
 	data["TorEnabled"], data["TorRunning"], data["TorStatus"], data["TorHostname"] = torEnabled, torRunning, torStatus, torHostname
@@ -940,10 +940,10 @@ func (s *Server) handleInfoJSON(w http.ResponseWriter, r *http.Request) {
 		"/api/v1/server/terms":   defaultTermsContent,
 	}
 	_, torRunning, _, torHostname, i2pStatus := s.overlayHealth()
-	if s.cfg == nil || !s.cfg.Server.Tor.Expose {
+	if s.cfg == nil || !s.cfg.Tor.Expose {
 		torHostname = ""
 	}
-	if s.cfg == nil || !s.cfg.Server.I2P.Expose {
+	if s.cfg == nil || !s.cfg.I2P.Expose {
 		i2pStatus.Hostname = ""
 	}
 	if torRunning && torHostname != "" {

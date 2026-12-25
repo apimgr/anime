@@ -90,7 +90,7 @@ func CreateContext(ctx context.Context, options CreateOptions) (Manifest, error)
 		return Manifest{}, errors.New("backup output path is required")
 	}
 	if options.Compliance && options.Password == "" {
-		return Manifest{}, errors.New("backup refused: set server.backup.encryption_password in secrets.yml")
+		return Manifest{}, errors.New("backup refused: set backup.encryption.password in secrets.yml")
 	}
 	tempDir, err := backupTempDirectory(options.CacheDir, options.OutputPath)
 	if err != nil {
@@ -176,7 +176,7 @@ func CreateIncrementalContext(ctx context.Context, options CreateOptions, basePa
 		return Manifest{}, errors.New("incremental output and base backup paths are required")
 	}
 	if options.Compliance && options.Password == "" {
-		return Manifest{}, errors.New("backup refused: set server.backup.encryption_password in secrets.yml")
+		return Manifest{}, errors.New("backup refused: set backup.encryption.password in secrets.yml")
 	}
 	tempDir, err := backupTempDirectory(options.CacheDir, options.OutputPath)
 	if err != nil {

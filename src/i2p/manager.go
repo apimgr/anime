@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-// Config contains I2P settings accepted under server.i2p.
+// Config contains I2P settings accepted under i2p.
 type Config struct {
 	Enabled          bool   `yaml:"enabled" json:"enabled"`
 	Expose           bool   `yaml:"expose" json:"expose"`

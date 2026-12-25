@@ -89,12 +89,13 @@ var (
 	colorFlag             *string
 	shell                 *string
 	serviceCmd            *string
-	i2pFlag               *bool
 	maintenanceCmd        *string
+	languageFlag          *string
 	modeFlag              *string
 	updateCmd             *string
 	includeDataFlag       bool
 	includeSSLFlag        bool
+	yesFlag               *bool
 	invalidBackupModifier bool
 )
 
@@ -108,6 +109,7 @@ func RegisterFlags() {
 	backupDirFlag = flag.String("backup", "", "Backup directory")
 	pidFileFlag = flag.String("pid", "", "PID file path")
 	baseURLFlag = flag.String("baseurl", "", "URL path prefix")
+	yesFlag = flag.Bool("yes", false, "Confirm destructive maintenance actions")
 	version = flag.Bool("version", false, "Print version information")
 	flag.BoolVar(version, "v", false, "Print version information")
 	status = flag.Bool("status", false, "Check service status (for healthcheck)")
@@ -116,11 +118,10 @@ func RegisterFlags() {
 	debugFlag = flag.Bool("debug", false, "Enable debug logging and debug endpoints")
 	daemonFlag = flag.Bool("daemon", false, "Run in the background")
 	colorFlag = flag.String("color", "auto", "Color output: auto, yes, no")
-	_ = flag.String("lang", "en", "Display language")
+	languageFlag = flag.String("lang", "en", "Display language")
 	shell = flag.String("shell", "", "Print shell completions: bash, zsh, fish")
 	serviceCmd = flag.String("service", "", "Service commands: start, stop, restart, reload, --install, --uninstall, --disable, --help")
-	i2pFlag = flag.Bool("i2p", paths.IsRunningInContainer(), "Enable or disable the I2P eepsite")
-	maintenanceCmd = flag.String("maintenance", "", "Maintenance commands: backup, restore, update, mode, setup, pgp, security")
+	maintenanceCmd = flag.String("maintenance", "", "Maintenance commands: backup, restore, update, mode, setup, pgp, security, tor")
 	modeFlag = flag.String("mode", "", "Application mode: production, development, debug")
 	updateCmd = flag.String("update", "", "Update commands: check, yes, branch {stable|beta|daily}")
 }
@@ -333,12 +334,16 @@ func Bootstrap() (*config.Config, bool) {
 
 	// Immediate commands do not initialize or drop the running server process.
 	if *status {
-		if err := checkHealth(serverPort); err != nil {
-			fmt.Fprintf(os.Stderr, "Health check failed: %v\n", err)
-			os.Exit(1)
+		var statusConfig *config.Config
+		if !firstRun {
+			loadedConfig, loadErr := config.LoadFile(configPath)
+			if loadErr == nil {
+				statusConfig = loadedConfig
+				statusConfig.ConfigDir = configDir
+				statusConfig.DataDir = dataDir
+			}
 		}
-		fmt.Println("OK")
-		os.Exit(0)
+		os.Exit(printServerStatus(serverPort, pidFile, earlyPIDFile, dataDir, statusConfig))
 	}
 	if *serviceCmd != "" {
 		if *serviceCmd == "--install" && runtime.GOOS != "windows" && !startedElevated && privilege.CanEscalate() {
@@ -380,6 +385,9 @@ func Bootstrap() (*config.Config, bool) {
 		if *maintenanceCmd == "scheduler" {
 			handleSchedulerCommand(flag.Args(), configPath, databaseDir)
 			return nil, false
+		}
+		if *maintenanceCmd == "tor" {
+			os.Exit(runTorMaintenance(cfg, flag.Args(), configDir, dataDir, *yesFlag))
 		}
 		handleMaintenanceCommandWithCache(*maintenanceCmd, configDir, dataDir, logsDir, cacheDir, backupDir, configPath, includeDataFlag, includeSSLFlag)
 		return nil, false
@@ -449,15 +457,6 @@ func Bootstrap() (*config.Config, bool) {
 			fmt.Printf("Operator token (save this now): %s\n", cfg.Server.Token)
 			break
 		}
-	}
-	i2pFlagSet := false
-	flag.Visit(func(parsedFlag *flag.Flag) {
-		if parsedFlag.Name == "i2p" {
-			i2pFlagSet = true
-		}
-	})
-	if i2pFlagSet {
-		cfg.Server.I2P.Enabled = *i2pFlag
 	}
 	cfg.ConfigDir = configDir
 	cfg.DataDir = dataDir
@@ -594,6 +593,16 @@ func prepareServiceRuntime(startedElevated bool, dirs paths.Directories, ports, 
 			return nil, fmt.Errorf("bind privileged port %s: %w", addr, err)
 		}
 		listeners[port] = listener
+		if requiresLoopbackControlListener(address) {
+			internal, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", port))
+			if err != nil {
+				for _, opened := range listeners {
+					_ = opened.Close()
+				}
+				return nil, fmt.Errorf("bind internal loopback port %s: %w", port, err)
+			}
+			listeners["internal:"+port] = internal
+		}
 	}
 	if err := privilege.Drop(uid, gid, dirs.Data); err != nil {
 		for _, opened := range listeners {
@@ -648,19 +657,19 @@ func restartRequiredChanges(current, candidate *config.Config) []string {
 		changes = append(changes, "server.address")
 	}
 	if !reflect.DeepEqual(current.Server.SSL, candidate.Server.SSL) {
-		changes = append(changes, "server.ssl")
+		changes = append(changes, "ssl")
 	}
 	if bool(current.Server.Daemonize) != bool(candidate.Server.Daemonize) {
 		changes = append(changes, "server.daemonize")
 	}
 	if bool(current.Server.PIDFile) != bool(candidate.Server.PIDFile) {
-		changes = append(changes, "server.pidfile")
+		changes = append(changes, "server.pid")
 	}
 	if !reflect.DeepEqual(current.Server.Database, candidate.Server.Database) {
-		changes = append(changes, "server.database")
+		changes = append(changes, "db")
 	}
-	if !reflect.DeepEqual(current.Server.Tor, candidate.Server.Tor) {
-		changes = append(changes, "server.tor")
+	if !reflect.DeepEqual(current.Tor, candidate.Tor) {
+		changes = append(changes, "tor")
 	}
 	return changes
 }
@@ -791,9 +800,9 @@ Options:
   --daemon             Run in the background (manual starts only)
   -v, --version        Print version information
   --debug              Enable debug logging and debug endpoints
-  --i2p                Enable or disable the I2P eepsite (use --i2p=false to disable)
   --color MODE         Color output: auto, yes, no
   --lang LANG          Display language
+  --yes                Confirm destructive maintenance actions
   --shell SHELL        Print shell completions: bash, zsh, fish
   --status             Check service status (for healthcheck)
   -h, --help           Show this help message
@@ -828,6 +837,12 @@ Maintenance Commands:
   --maintenance setup           Run initial setup wizard
   --maintenance pgp generate    Generate the security reporting key
   --maintenance pgp export public [path]  Export its public key
+  --maintenance tor status       Show Tor status and vanity progress
+  --maintenance tor validate     Validate Tor configuration
+  --maintenance tor restart      Restart Tor
+  --maintenance tor regenerate   Replace the onion address
+  --maintenance tor vanity ...   Manage vanity addresses
+  --maintenance tor import-keys <path>  Import Tor v3 keys
   --maintenance scheduler list Show scheduled tasks and state
 
 Environment Variables:
@@ -1209,7 +1224,7 @@ func handleMaintenanceCommandWithCache(cmd, configDir, dataDir, logsDir, cacheDi
 		}
 	default:
 		fmt.Printf("Unknown maintenance command: %s\n", cmd)
-		fmt.Println("Available commands: backup, restore, update, mode, setup, pgp, security")
+		fmt.Println("Available commands: backup, restore, update, mode, setup, pgp, security, tor")
 		os.Exit(1)
 	}
 }
@@ -1274,7 +1289,7 @@ func handlePGPMaintenance(args []string, cfg *config.Config, dataDir string) err
 			contact = "security@" + strings.TrimSpace(cfg.Server.FQDN)
 		}
 		if contact == "" {
-			return fmt.Errorf("configure server.contact.security.email or server.fqdn before generating the security key")
+			return fmt.Errorf("configure contact.security.email or server.fqdn before generating the security key")
 		}
 		fingerprint, err := server.GenerateSecurityPGPKey(cfg.ConfigDir, installationSecret, "Anime Security", contact, time.Now().UTC())
 		if err != nil {
@@ -1387,7 +1402,7 @@ func handlePGPMaintenance(args []string, cfg *config.Config, dataDir string) err
 			contact = "security@" + strings.TrimSpace(cfg.Server.FQDN)
 		}
 		if contact == "" {
-			return fmt.Errorf("configure server.contact.security.email or server.fqdn before rotating the security key")
+			return fmt.Errorf("configure contact.security.email or server.fqdn before rotating the security key")
 		}
 		fingerprint, err := server.RotateSecurityPGPKey(cfg.ConfigDir, installationSecret, db.SQL, "Anime Security", contact, time.Now().UTC())
 		if err != nil {
@@ -1620,7 +1635,7 @@ func maintenanceBackupWithOptions(configDir, dataDir, backupFile, configPath, ca
 	}
 	if cfg.Server.Backup.EncryptionPassword == "" {
 		fmt.Println("⚠ BACKUP ENCRYPTION NOT CONFIGURED")
-		fmt.Println("Backups are unencrypted. Set server.backup.encryption_password in secrets.yml to encrypt them.")
+		fmt.Println("Backups are unencrypted. Set backup.encryption.password in secrets.yml to encrypt them.")
 	}
 	if err := backup.ApplyRetention(backupDir, cfg.Server.Backup.Retention, cfg.Server.Backup.EncryptionPassword); err != nil {
 		log.Printf("backup retention cleanup failed: %v", err)
@@ -1925,26 +1940,26 @@ func configuredRestoreLimits(cfg *config.Config) backup.RestoreLimits {
 	defaults := backup.RestoreLimits{}
 	archiveSize, err := backup.ParseSize(cfg.Server.Restore.MaxArchiveSize)
 	if err != nil {
-		log.Printf("invalid server.restore.max_archive_size; using default 1G")
+		log.Printf("invalid restore.max_archive_size; using default 1G")
 		archiveSize = 1 << 30
 	}
 	expandedSize, err := backup.ParseSize(cfg.Server.Restore.MaxExpandedSize)
 	if err != nil {
-		log.Printf("invalid server.restore.max_expanded_size; using default 4G")
+		log.Printf("invalid restore.max_expanded_size; using default 4G")
 		expandedSize = 4 << 30
 	}
 	fileSize, err := backup.ParseSize(cfg.Server.Restore.MaxFileSize)
 	if err != nil {
-		log.Printf("invalid server.restore.max_file_size; using default 512M")
+		log.Printf("invalid restore.max_file_size; using default 512M")
 		fileSize = 512 << 20
 	}
 	limits := backup.RestoreLimits{MaxArchiveSize: archiveSize, MaxExpandedSize: expandedSize, MaxFileSize: fileSize, MaxFiles: cfg.Server.Restore.MaxFiles, MaxRatio: int64(cfg.Server.Restore.MaxRatio)}
 	if cfg.Server.Restore.MaxFiles < 1 {
-		log.Printf("invalid server.restore.max_files; using default 10000")
+		log.Printf("invalid restore.max_files; using default 10000")
 		limits.MaxFiles = defaults.MaxFiles
 	}
 	if cfg.Server.Restore.MaxRatio < 1 {
-		log.Printf("invalid server.restore.max_ratio; using default 100")
+		log.Printf("invalid restore.max_ratio; using default 100")
 		limits.MaxRatio = defaults.MaxRatio
 	}
 	return limits
@@ -2031,6 +2046,9 @@ func handleUpdateCommand(cmd string, cfg *config.Config, configPath string) erro
 		if err != nil {
 			return err
 		}
+		if err := persistUpdateCheck(cfg, release); err != nil {
+			return fmt.Errorf("persist update check result: %w", err)
+		}
 		if release == nil {
 			fmt.Printf("%s is up to date on the %s channel.\n", Version, cfg.Server.Update.Branch)
 			return nil
@@ -2075,7 +2093,7 @@ func handleUpdateCommand(cmd string, cfg *config.Config, configPath string) erro
 		if err := config.Save(configPath, cfg); err != nil {
 			return fmt.Errorf("save update channel: %w", err)
 		}
-		_ = logging.RecordAudit(logging.AuditRecord{Event: "config.updated", Category: "config", Severity: "info", Actor: logging.AuditActor{Type: "operator"}, Target: map[string]any{"type": "config", "id": "server.update.branch"}, Details: map[string]any{"value": branch}, Result: "success", Source: "cli"})
+		_ = logging.RecordAudit(logging.AuditRecord{Event: "config.updated", Category: "config", Severity: "info", Actor: logging.AuditActor{Type: "operator"}, Target: map[string]any{"type": "config", "id": "update.branch"}, Details: map[string]any{"value": branch}, Result: "success", Source: "cli"})
 		fmt.Printf("Update branch set to: %s\n", branch)
 		return nil
 	default:
@@ -2182,11 +2200,11 @@ func printShellCommand(command string, args []string) {
 	}
 	switch shell {
 	case "bash":
-		fmt.Printf("complete -W '--help --version --port --address --config --data --cache --log --backup --pid --baseurl --daemon --debug --i2p --color --lang --shell --status --mode --service --maintenance --update' %s\n", name)
+		fmt.Printf("complete -W '--help --version --port --address --config --data --cache --log --backup --pid --baseurl --daemon --debug --color --lang --shell --status --mode --service --maintenance --update --yes' %s\n", name)
 	case "zsh":
-		fmt.Printf("#compdef %s\n_arguments '*:command:(--help --version --port --address --config --data --cache --log --backup --pid --baseurl --daemon --debug --i2p --color --lang --shell --status --mode --service --maintenance --update)'\n", name)
+		fmt.Printf("#compdef %s\n_arguments '*:command:(--help --version --port --address --config --data --cache --log --backup --pid --baseurl --daemon --debug --color --lang --shell --status --mode --service --maintenance --update --yes)'\n", name)
 	case "fish":
-		fmt.Printf("complete -c %s -f -a '--help --version --port --address --config --data --cache --log --backup --pid --baseurl --daemon --debug --i2p --color --lang --shell --status --mode --service --maintenance --update'\n", name)
+		fmt.Printf("complete -c %s -f -a '--help --version --port --address --config --data --cache --log --backup --pid --baseurl --daemon --debug --color --lang --shell --status --mode --service --maintenance --update --yes'\n", name)
 	default:
 		fmt.Fprintf(os.Stderr, "unsupported shell %q\n", shell)
 		os.Exit(2)

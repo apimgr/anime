@@ -18,7 +18,7 @@ func Load(args []string) (*ServerConfig, error) {
 	flags := flag.NewFlagSet("anime", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var configDir, dataDir, cacheDir, logsDir, backupDir, pidFile, address, port, baseURL string
-	var version, status, help, debug, daemonize, i2p bool
+	var version, status, help, debug, daemonize bool
 	var color, language, shell, service, maintenance, mode, update string
 	flags.StringVar(&configDir, "config", "", "Configuration directory")
 	flags.StringVar(&dataDir, "data", "", "Data directory")
@@ -40,7 +40,6 @@ func Load(args []string) (*ServerConfig, error) {
 	flags.StringVar(&language, "lang", "en", "Display language")
 	flags.StringVar(&shell, "shell", "", "Print shell completions")
 	flags.StringVar(&service, "service", "", "Service command")
-	flags.BoolVar(&i2p, "i2p", false, "Enable or disable I2P")
 	flags.StringVar(&maintenance, "maintenance", "", "Maintenance command")
 	flags.StringVar(&mode, "mode", "", "Application mode")
 	flags.StringVar(&update, "update", "", "Update command")
@@ -102,7 +101,7 @@ func Load(args []string) (*ServerConfig, error) {
 		Color: color, Language: language, Shell: shell,
 		Service: service, Maintenance: maintenance, Mode: mode, Update: update,
 		Version: version, Status: status, Help: help, Debug: debug,
-		Daemonize: daemonize, I2P: i2p,
+		Daemonize: daemonize,
 	}
 	return cfg, nil
 }

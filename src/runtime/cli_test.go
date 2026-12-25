@@ -103,6 +103,51 @@ func TestCheckHealthSuccess(t *testing.T) {
 	}
 }
 
+func TestQueryServerStatusIncludesTorHealth(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/server/healthz" {
+			t.Fatalf("status request path = %q", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"status":"healthy","mode":"production","uptime":"2 days 5 hours","features":{"tor":{"enabled":true,"running":true,"state":"healthy","status":"healthy","hostname":"health-check.onion"},"i2p":{"enabled":true,"running":true,"state":"running","status":"healthy","hostname":"health-check.b32.i2p","provider":"i2pd"}}}`)
+	}))
+	defer server.Close()
+	port := strconv.Itoa(server.Listener.Addr().(*net.TCPAddr).Port)
+	status, code, err := queryServerStatus(port)
+	if err != nil || code != http.StatusOK {
+		t.Fatalf("queryServerStatus() = %+v, %d, %v", status, code, err)
+	}
+	if status.Status != "healthy" || status.Mode != "production" || status.Features.Tor.Hostname != "health-check.onion" || status.Features.I2P.State != "running" || status.Features.I2P.Provider != "i2pd" || status.Features.I2P.Hostname != "health-check.b32.i2p" {
+		t.Fatalf("unexpected status response: %+v", status)
+	}
+}
+
+func TestPrintServerStatusReadsLocalI2PHostname(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"status":"healthy","mode":"production","uptime":"1 hour","features":{"i2p":{"enabled":true,"running":true,"state":"running","status":"healthy","hostname":"","provider":"sam"}}}`)
+	}))
+	defer server.Close()
+
+	dataDir := t.TempDir()
+	siteDir := filepath.Join(dataDir, "i2p", "site")
+	if err := os.MkdirAll(siteDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(siteDir, "hostname"), []byte("local-address.b32.i2p\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	port := strconv.Itoa(server.Listener.Addr().(*net.TCPAddr).Port)
+	output := captureStdout(t, func() {
+		if code := printServerStatus(port, "", false, dataDir, nil); code != 0 {
+			t.Fatalf("printServerStatus() exit = %d", code)
+		}
+	})
+	if !strings.Contains(output, "I2P Eepsite: running (sam)") || !strings.Contains(output, "local-address.b32.i2p") {
+		t.Fatalf("status output did not contain local I2P status and address: %q", output)
+	}
+}
+
 func TestCheckHealthNonOKStatus(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -168,6 +213,7 @@ func TestRunInitialSetup(t *testing.T) {
 func TestHandleUpdateCommandCheck(t *testing.T) {
 	useEmptyUpdateFeed(t)
 	cfg := config.DefaultConfig()
+	cfg.DataDir = t.TempDir()
 	output := captureStdout(t, func() {
 		if err := handleUpdateCommand("check", cfg, ""); err != nil {
 			t.Errorf("check update: %v", err)
@@ -175,6 +221,12 @@ func TestHandleUpdateCommandCheck(t *testing.T) {
 	})
 	if !strings.Contains(output, "up to date") {
 		t.Errorf("expected update check output, got %q", output)
+	}
+}
+
+func TestTorMaintenanceUsageUsesExitCodeTwo(t *testing.T) {
+	if code := runTorMaintenance(nil, nil, "", "", false); code != 2 {
+		t.Fatalf("runTorMaintenance() usage exit = %d, want 2", code)
 	}
 }
 
@@ -503,7 +555,7 @@ func TestMainConfigurationHelpers(t *testing.T) {
 	candidate.Server.Daemonize = true
 	candidate.Server.PIDFile = false
 	changes := restartRequiredChanges(current, candidate)
-	if strings.Join(changes, ",") != "server.port,server.address,server.daemonize,server.pidfile" || restartRequiredChanges(nil, candidate) != nil {
+	if strings.Join(changes, ",") != "server.port,server.address,server.daemonize,server.pid" || restartRequiredChanges(nil, candidate) != nil {
 		t.Fatalf("restart-required changes = %v", changes)
 	}
 	if got := securityDirectory(nil, "/data/anime"); got != "/data/anime/security" {

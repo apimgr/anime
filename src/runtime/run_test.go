@@ -52,8 +52,8 @@ func TestRunStartsServesAndStopsWithContext(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.ConfigDir, cfg.DataDir = directories.Config, directories.Data
 	cfg.Server.Port, cfg.Server.Address = "0", "127.0.0.1"
-	cfg.Server.Tor.Binary = filepath.Join(root, "missing-tor")
-	cfg.Server.I2P.Enabled = false
+	cfg.Tor.Binary = filepath.Join(root, "missing-tor")
+	cfg.I2P.Enabled = false
 	cfg.Server.Security.Blocklists.Enabled = false
 	disabled := false
 	for _, task := range []string{"blocklist_update", "cve_update", "geoip_update"} {
@@ -140,6 +140,24 @@ func TestFirstRuntimeListenerPrefersSecondDualPortTLSListener(t *testing.T) {
 	}
 	if got := firstRuntimeListener(listeners, strconv.Itoa(ports)+","+strconv.Itoa(tlsPort), true); got != second {
 		t.Fatal("firstRuntimeListener did not select the configured dual-port TLS listener")
+	}
+}
+
+func TestRequiresLoopbackControlListener(t *testing.T) {
+	for _, test := range []struct {
+		address string
+		want    bool
+	}{
+		{address: "0.0.0.0", want: false},
+		{address: "::", want: false},
+		{address: "127.0.0.1", want: false},
+		{address: "[::1]", want: false},
+		{address: "192.0.2.10", want: true},
+		{address: "control.example.test", want: true},
+	} {
+		if got := requiresLoopbackControlListener(test.address); got != test.want {
+			t.Errorf("requiresLoopbackControlListener(%q) = %t, want %t", test.address, got, test.want)
+		}
 	}
 }
 

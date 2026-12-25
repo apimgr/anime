@@ -33,6 +33,22 @@ func TestHandleRandomQuote(t *testing.T) {
 	}
 }
 
+func TestOverlayHealthUsesConfiguredEnabledStateBeforeManagersStart(t *testing.T) {
+	s := newTestServer(t)
+	s.cfg.Tor.Enabled = true
+	s.cfg.I2P.Enabled = true
+	torEnabled, _, _, _, i2pStatus := s.overlayHealth()
+	if !torEnabled || !i2pStatus.Enabled {
+		t.Fatalf("configured overlays should report enabled before managers start: tor=%t i2p=%t", torEnabled, i2pStatus.Enabled)
+	}
+	s.cfg.Tor.Enabled = false
+	s.cfg.I2P.Enabled = false
+	torEnabled, _, _, _, i2pStatus = s.overlayHealth()
+	if torEnabled || i2pStatus.Enabled {
+		t.Fatalf("disabled overlay configuration should be reflected: tor=%t i2p=%t", torEnabled, i2pStatus.Enabled)
+	}
+}
+
 func TestHandleAllQuotes(t *testing.T) {
 	s := newTestServer(t)
 	req := httptest.NewRequest("GET", "/api/v1/quotes", nil)
@@ -78,8 +94,8 @@ func TestHandleHealth(t *testing.T) {
 
 func TestHealthEndpointsUseCachedCoreChecks(t *testing.T) {
 	s := newTestServer(t)
-	s.cfg.Server.Tor.Expose = true
-	s.cfg.Server.I2P.Expose = true
+	s.cfg.Tor.Expose = true
+	s.cfg.I2P.Expose = true
 	s.healthMu.Lock()
 	s.health = coreHealthChecks{
 		database: "error", cache: "error", disk: "ok", scheduler: "ok",

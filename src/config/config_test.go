@@ -88,8 +88,7 @@ func TestLegacyDNSProviderAliasesMigrateEquallyAcrossFiles(t *testing.T) {
 	if len(reasons) != 0 {
 		t.Fatalf("unexpected degraded reasons: %#v", reasons)
 	}
-	server, _ := values["server"].(map[string]interface{})
-	ssl, _ := server["ssl"].(map[string]interface{})
+	ssl, _ := values["ssl"].(map[string]interface{})
 	letsencrypt, _ := ssl["letsencrypt"].(map[string]interface{})
 	if letsencrypt["dns_provider"] != "cloudflare" {
 		t.Fatalf("canonical provider = %#v, want cloudflare", letsencrypt["dns_provider"])
@@ -103,8 +102,7 @@ func TestLegacyDNSProviderAliasesMigrateEquallyAcrossFiles(t *testing.T) {
 		if err := yaml.Unmarshal(content, &migrated); err != nil {
 			t.Fatal(err)
 		}
-		server, _ := migrated["server"].(map[string]interface{})
-		ssl, _ := server["ssl"].(map[string]interface{})
+		ssl, _ := migrated["ssl"].(map[string]interface{})
 		letsencrypt, _ := ssl["letsencrypt"].(map[string]interface{})
 		_, hasDNS01 := ssl["dns01"]
 		_, hasLegacyProvider := letsencrypt["provider"]
@@ -188,26 +186,228 @@ func TestDefaultWebUINotificationDurations(t *testing.T) {
 
 func TestCanonicalConfigUsesWebAndNotifySections(t *testing.T) {
 	content := generateConfigYAML(DefaultConfig())
-	for _, expected := range []string{
-		"\nnotify:\n  email:\n",
-		"smtp_host:",
-		"events_startup:",
-		"  disk_low:\n",
-		"\nweb:\n  ui:\n",
-		"    accent: \"\"",
-		"  announcements:\n",
-		"  robots:\n",
-		"  llms:\n",
-		"  security:\n",
-	} {
-		if !strings.Contains(content, expected) {
-			t.Errorf("generated config is missing canonical section %q", expected)
+	var values map[string]interface{}
+	if err := yaml.Unmarshal([]byte(content), &values); err != nil {
+		t.Fatalf("generated config is invalid YAML: %v", err)
+	}
+	for _, section := range []string{"tor", "i2p", "db", "cache", "metrics", "notify", "web"} {
+		if _, exists := values[section]; !exists {
+			t.Errorf("generated config is missing canonical top-level section %q", section)
 		}
 	}
-	for _, legacy := range []string{"\nweb-ui:\n", "\nweb-robots:\n", "\nweb-security:\n", "\n  notifications:\n    email:\n", "\nweb-llms:\n"} {
+	notify, _ := values["notify"].(map[string]interface{})
+	if _, exists := notify["email"]; !exists {
+		t.Error("generated config is missing notify.email")
+	}
+	web, _ := values["web"].(map[string]interface{})
+	for _, section := range []string{"ui", "announcements", "robots", "llms", "security"} {
+		if _, exists := web[section]; !exists {
+			t.Errorf("generated config is missing web.%s", section)
+		}
+	}
+	for _, legacy := range []string{"\nweb-ui:\n", "\nweb-robots:\n", "\nweb-security:\n", "\n  database:\n", "\n  cache:\n", "\n  metrics:\n", "\n  notifications:\n    email:\n", "\nweb-llms:\n"} {
 		if strings.Contains(content, legacy) {
 			t.Errorf("generated config still contains legacy section %q", legacy)
 		}
+	}
+}
+
+func TestLegacyServerSectionsMigrateToCanonicalTopLevel(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.yml")
+	original := "server:\n  port: '8080'\n  database:\n    driver: sqlite\n  cache:\n    type: memory\n    ttl: 1h\n  metrics:\n    enabled: false\n"
+	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateLegacyOverlaySections(path); err != nil {
+		t.Fatal(err)
+	}
+	backup, err := os.ReadFile(path + ".bak")
+	if err != nil || string(backup) != original {
+		t.Fatalf("backup = %q, %v; want original bytes", backup, err)
+	}
+	values, err := readYAMLMap(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, _ := values["server"].(map[string]interface{})
+	if len(server) != 1 || server["port"] != "8080" {
+		t.Fatalf("server identity section = %#v, want only port", server)
+	}
+	if values["db"] == nil || values["cache"] == nil || values["metrics"] == nil {
+		t.Fatalf("canonical sections missing after migration: %#v", values)
+	}
+}
+
+func TestLegacyLogAndScalarSchedulerKeysMigrateWithSpecificRules(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.yml")
+	original := "server:\n  logging:\n    level: warn\n    access_format: json\n  logs:\n    audit:\n      filename: audit.log\n      format: json\n  schedule:\n    quote_refresh: '@every 1h'\nscheduler:\n  quote_refresh:\n    enabled: true\n"
+	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateLegacyOverlaySections(path); err != nil {
+		t.Fatal(err)
+	}
+	values, err := readYAMLMap(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logConfig, _ := values["log"].(map[string]interface{})
+	access, _ := logConfig["access"].(map[string]interface{})
+	audit, _ := logConfig["audit"].(map[string]interface{})
+	if logConfig["level"] != "warn" || access["type"] != "json" || audit["file"] != "audit.log" || audit["type"] != "json" {
+		t.Fatalf("legacy log keys were not renamed: %#v", logConfig)
+	}
+	scheduler, _ := values["scheduler"].(map[string]interface{})
+	task, _ := scheduler["quote_refresh"].(map[string]interface{})
+	if task["enabled"] != true || task["schedule"] != "@every 1h" {
+		t.Fatalf("legacy scalar schedule was not preserved with task fields: %#v", task)
+	}
+}
+
+func TestLegacyNotificationSMTPKeysFlattenIntoCanonicalNotifySection(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.yml")
+	original := "server:\n  notifications:\n    email:\n      smtp:\n        host: mail.example.test\n        port: 2525\n        username: operator\n        password: secret-value\n        tls: required\n      from_name: Example\n      from_email: mail@example.test\n"
+	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateLegacyOverlaySections(path); err != nil {
+		t.Fatal(err)
+	}
+	values, err := readYAMLMap(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notify, _ := values["notify"].(map[string]interface{})
+	email, _ := notify["email"].(map[string]interface{})
+	for key, expected := range map[string]interface{}{
+		"smtp_host": "mail.example.test", "smtp_port": 2525, "smtp_username": "operator",
+		"smtp_password": "secret-value", "smtp_tls": "required", "from_name": "Example", "from_email": "mail@example.test",
+	} {
+		if email[key] != expected {
+			t.Errorf("notify.email.%s = %#v, want %#v", key, email[key], expected)
+		}
+	}
+	server, _ := values["server"].(map[string]interface{})
+	if _, exists := server["notifications"]; exists {
+		t.Fatal("legacy server.notifications remains after migration")
+	}
+}
+
+func TestLegacyDatabaseKeysRenameAndPromotePrimaryValues(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.yml")
+	original := "server:\n  database:\n    type: sqlite\n    primary:\n      url: file:anime.db\n      pool:\n        max_open: 12\ndb:\n  driver: libsql\n"
+	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateLegacyOverlaySections(path); err != nil {
+		t.Fatal(err)
+	}
+	values, err := readYAMLMap(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	database, _ := values["db"].(map[string]interface{})
+	pool, _ := database["pool"].(map[string]interface{})
+	if database["driver"] != "libsql" || database["url"] != "file:anime.db" || pool["max_open"] != 12 {
+		t.Fatalf("legacy db values were not migrated with canonical precedence: %#v", database)
+	}
+	if _, exists := database["type"]; exists {
+		t.Fatal("legacy db.type remains after migration")
+	}
+	if _, exists := database["primary"]; exists {
+		t.Fatal("legacy db.primary remains after migration")
+	}
+}
+
+func TestLegacySchedulerLogCompressionBecomesGlobalDefault(t *testing.T) {
+	values := map[string]interface{}{
+		"scheduler": map[string]interface{}{"log_rotation": map[string]interface{}{"compress": true}},
+	}
+	normalizeLegacyLogRotationCompression(values)
+	logConfig, _ := values["log"].(map[string]interface{})
+	if logConfig["compress"] != true {
+		t.Fatalf("legacy global compression = %#v, want true", logConfig["compress"])
+	}
+	scheduler, _ := values["scheduler"].(map[string]interface{})
+	if _, exists := scheduler["log_rotation"]; exists {
+		t.Fatal("legacy log_rotation task switch remains after migration")
+	}
+
+	values = map[string]interface{}{
+		"scheduler": map[string]interface{}{"log_rotation": map[string]interface{}{"compress": true}},
+		"log":       map[string]interface{}{"audit": map[string]interface{}{"compress": false}},
+	}
+	normalizeLegacyLogRotationCompression(values)
+	logConfig, _ = values["log"].(map[string]interface{})
+	if _, exists := logConfig["compress"]; exists {
+		t.Fatalf("legacy compression overwrote canonical audit setting: %#v", logConfig)
+	}
+}
+
+func TestLoadCanonicalTopLevelSectionsIntoRuntimeSettings(t *testing.T) {
+	values := map[string]interface{}{
+		"server": map[string]interface{}{"port": "8080"},
+		"db":     map[string]interface{}{"driver": "sqlite"},
+		"cache":  map[string]interface{}{"type": "memory", "ttl": "2h"},
+		"metrics": map[string]interface{}{
+			"enabled": true,
+		},
+	}
+	cfg := DefaultConfig()
+	if err := unmarshalMergedConfig(values, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Server.Database.Driver != "sqlite" || cfg.Server.Cache.Type != "memory" || cfg.Server.Cache.TTL != "2h" || !cfg.Server.Metrics.Enabled {
+		t.Fatalf("canonical top-level sections did not populate runtime settings: db=%+v cache=%+v metrics=%+v", cfg.Server.Database, cfg.Server.Cache, cfg.Server.Metrics)
+	}
+}
+
+func TestLegacyOverlaySectionsMigrateToTopLevel(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.yml")
+	original := "server:\n  tor:\n    enabled: false\n    expose: true\n  i2p:\n    enabled: true\n"
+	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateLegacyOverlaySections(path); err != nil {
+		t.Fatal(err)
+	}
+	backup, err := os.ReadFile(path + ".bak")
+	if err != nil || string(backup) != original {
+		t.Fatalf("backup = %q, %v; want original bytes", backup, err)
+	}
+	values, err := readYAMLMap(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, _ := values["server"].(map[string]interface{})
+	if _, exists := server["tor"]; exists {
+		t.Fatal("legacy server.tor remains after migration")
+	}
+	tor, _ := values["tor"].(map[string]interface{})
+	i2p, _ := values["i2p"].(map[string]interface{})
+	if tor["enabled"] != false || tor["expose"] != true || i2p["enabled"] != true {
+		t.Fatalf("migrated overlay values are incorrect: tor=%#v i2p=%#v", tor, i2p)
+	}
+}
+
+func TestLegacyOverlaySectionsYieldToCanonicalValues(t *testing.T) {
+	values := map[string]interface{}{
+		"server": map[string]interface{}{"tor": map[string]interface{}{"enabled": false, "expose": true}},
+		"tor":    map[string]interface{}{"enabled": true},
+	}
+	normalizeLegacyOverlayValues(values)
+	tor, _ := values["tor"].(map[string]interface{})
+	server, _ := values["server"].(map[string]interface{})
+	if tor["enabled"] != true || tor["expose"] != true {
+		t.Fatalf("canonical overlay precedence failed: %#v", tor)
+	}
+	if _, exists := server["tor"]; exists {
+		t.Fatal("legacy server.tor remains after normalization")
 	}
 }
 
@@ -437,10 +637,10 @@ func TestMigrateYmlToYamlMigratesFromSibling(t *testing.T) {
 
 func TestDefaultConfig(t *testing.T) {
 	cfg := DefaultConfig()
-	if cfg.Server.Tor.Expose {
+	if cfg.Tor.Expose {
 		t.Fatal("Tor hostname exposure must be disabled by default")
 	}
-	if cfg.Server.I2P.Expose {
+	if cfg.I2P.Expose {
 		t.Fatal("I2P hostname exposure must be disabled by default")
 	}
 	if cfg.Server.GeoIP.UnknownBehavior != "allow" || cfg.Server.GeoIP.TorBehavior != "allow" {
@@ -465,9 +665,6 @@ func TestDefaultConfig(t *testing.T) {
 	}
 	if cfg.Server.Update.Branch != "stable" {
 		t.Errorf("expected stable update channel, got %q", cfg.Server.Update.Branch)
-	}
-	if !cfg.Server.Schedule.Enabled {
-		t.Error("expected schedule enabled by default")
 	}
 	if cfg.WebUI.Theme != "dark" {
 		t.Errorf("expected default theme dark, got %q", cfg.WebUI.Theme)
@@ -616,6 +813,29 @@ func TestLoadCreatesDefaultWhenMissing(t *testing.T) {
 	}
 }
 
+func TestI2PEnabledEnvironmentSeedsOnlyFirstRun(t *testing.T) {
+	t.Setenv("I2P_ENABLED", "false")
+	path := filepath.Join(t.TempDir(), "server.yml")
+	cfg, err := LoadFile(path)
+	if err != nil {
+		t.Fatalf("first LoadFile() error = %v", err)
+	}
+	if cfg.I2P.Enabled {
+		t.Fatal("I2P_ENABLED=false did not seed the first-run config")
+	}
+	cfg.I2P.Enabled = true
+	if err := Save(path, cfg); err != nil {
+		t.Fatalf("Save() error = %v", err)
+	}
+	loaded, err := LoadFile(path)
+	if err != nil {
+		t.Fatalf("subsequent LoadFile() error = %v", err)
+	}
+	if !loaded.I2P.Enabled {
+		t.Fatal("I2P_ENABLED overrode the saved setting after first run")
+	}
+}
+
 func TestLoadExistingFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yml")
@@ -684,7 +904,7 @@ func TestLoadIgnoresUnknownFieldsAndKeepsDefaults(t *testing.T) {
 
 func TestLoadUsesFlexibleBooleanValues(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server.yml")
-	content := "server:\n  port: \"64580\"\n  schedule:\n    enabled: aye\n  metrics:\n    enabled: nope\n    include_system: on\n    include_app: deny\nweb-ui:\n  notifications:\n    enabled: yup\n"
+	content := "server:\n  port: \"64580\"\n  metrics:\n    enabled: nope\n    include_system: on\n    include_app: deny\nweb-ui:\n  notifications:\n    enabled: yup\n"
 	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -692,7 +912,7 @@ func TestLoadUsesFlexibleBooleanValues(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
-	if !cfg.Server.Schedule.Enabled || cfg.Server.Metrics.Enabled || !cfg.Server.Metrics.IncludeSystem || cfg.Server.Metrics.IncludeApp || !cfg.WebUI.Notifications.Enabled {
+	if cfg.Server.Metrics.Enabled || !cfg.Server.Metrics.IncludeSystem || cfg.Server.Metrics.IncludeApp || !cfg.WebUI.Notifications.Enabled {
 		t.Fatalf("flexible boolean settings parsed unexpectedly: %#v", cfg)
 	}
 }

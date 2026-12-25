@@ -144,7 +144,7 @@ The public server-rendered pages are `/`, `/quotes`, `/server/about`,
 `/server/security/report/{tracking_id}`, `/server/docs/swagger`, and
 `/server/docs/graphql`. `/server` redirects to `/server/about`. `/healthz` is
 an optional direct alias for the health page when
-`server.healthz.root.enabled` is true.
+`healthz.root.enabled` is true.
 
 The one-shot security report status page requires its single-use status token
 and has no API mirror. Cookie-authenticated browser actions are forms, not

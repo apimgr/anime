@@ -476,6 +476,9 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 		defer cancel()
 		epoch, _ := strconv.ParseInt(BuildEpoch, 10, 64)
 		release, taskErr := updater.NewClient().CheckEligible(ctx, Version, currentConfig.Server.Update.Branch, epoch, currentConfig.Server.Update.DeferDays)
+		if taskErr == nil {
+			taskErr = recordUpdateCheck(ctx, db.SQL, currentConfig.Server.Update.Branch, Version, release, time.Now().UTC())
+		}
 		if taskErr == nil && release != nil {
 			var notified string
 			lookupErr := db.SQL.QueryRowContext(ctx, `SELECT value FROM config WHERE key = 'update.notified_version'`).Scan(&notified)
@@ -671,7 +674,7 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 	if hourlySchedule.Enabled == nil || !*hourlySchedule.Enabled {
 		appScheduler.DisableTask("backup_hourly")
 	}
-	if torBinaryAvailable(cfg.Server.Tor.Binary) {
+	if cfg.Tor.Enabled && torBinaryAvailable(cfg.Tor.Binary) {
 		torSchedule := cfg.Server.Scheduler.Tasks["tor_health"]
 		if torSchedule.Schedule == "" {
 			torSchedule.Schedule = "@every 10m"
@@ -697,7 +700,7 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 		finish(time.Since(started), taskErr)
 		return taskErr
 	})
-	if !bool(cfg.Server.I2P.Enabled) || (i2pSchedule.Enabled != nil && !*i2pSchedule.Enabled) {
+	if !bool(cfg.I2P.Enabled) || (i2pSchedule.Enabled != nil && !*i2pSchedule.Enabled) {
 		appScheduler.DisableTask("i2p_health")
 	}
 	catchUpWindow, err := time.ParseDuration(cfg.Server.Scheduler.CatchUpWindow)
@@ -790,12 +793,12 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 			appScheduler.DisableTask("backup_hourly")
 		}
 		i2pTask := candidate.Server.Scheduler.Tasks["i2p_health"]
-		if bool(candidate.Server.I2P.Enabled) && (i2pTask.Enabled == nil || *i2pTask.Enabled) {
+		if bool(candidate.I2P.Enabled) && (i2pTask.Enabled == nil || *i2pTask.Enabled) {
 			appScheduler.EnableTask("i2p_health")
 		} else {
 			appScheduler.DisableTask("i2p_health")
 		}
-		if previousConfig != nil && !reflect.DeepEqual(previousConfig.Server.I2P, candidate.Server.I2P) {
+		if previousConfig != nil && !reflect.DeepEqual(previousConfig.I2P, candidate.I2P) {
 			if overlayErr := srv.ReloadOverlayListeners(candidate, configDir, dataDir, logsDir); overlayErr != nil {
 				log.Printf("I2P configuration reload failed: %v", overlayErr)
 			}
@@ -891,29 +894,50 @@ func run(ctx context.Context, cfg *config.Config) (returnErr error) {
 }
 
 func ensureRuntimeListeners(existing map[string]net.Listener, ports, address string) (map[string]net.Listener, error) {
-	listeners := make(map[string]net.Listener, len(existing)+1)
+	listeners := make(map[string]net.Listener, len(existing)+2)
 	for port, listener := range existing {
 		listeners[port] = listener
 	}
 	for _, rawPort := range strings.Split(ports, ",") {
 		port := strings.TrimSpace(rawPort)
-		if port == "" || listeners[port] != nil {
+		if port == "" {
 			continue
 		}
-		listenAddress := net.JoinHostPort(address, port)
-		if address == "::" {
-			listenAddress = ":" + port
-		}
-		listener, err := net.Listen("tcp", listenAddress)
-		if err != nil {
-			for _, opened := range listeners {
-				_ = opened.Close()
+		if listeners[port] == nil {
+			listenAddress := net.JoinHostPort(address, port)
+			if address == "::" {
+				listenAddress = ":" + port
 			}
-			return nil, fmt.Errorf("listen on %s: %w", listenAddress, err)
+			listener, err := net.Listen("tcp", listenAddress)
+			if err != nil {
+				for _, opened := range listeners {
+					_ = opened.Close()
+				}
+				return nil, fmt.Errorf("listen on %s: %w", listenAddress, err)
+			}
+			listeners[port] = listener
 		}
-		listeners[port] = listener
+		if requiresLoopbackControlListener(address) && listeners["internal:"+port] == nil {
+			listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", port))
+			if err != nil {
+				for _, opened := range listeners {
+					_ = opened.Close()
+				}
+				return nil, fmt.Errorf("listen on internal loopback port %s: %w", port, err)
+			}
+			listeners["internal:"+port] = listener
+		}
 	}
 	return listeners, nil
+}
+
+func requiresLoopbackControlListener(address string) bool {
+	address = strings.Trim(strings.TrimSpace(address), "[]")
+	if address == "" || address == "::" || address == "0.0.0.0" {
+		return false
+	}
+	ip := net.ParseIP(address)
+	return ip == nil || !ip.IsLoopback()
 }
 
 func openAccessLog(logsDir string, policy config.LogPolicyConfig, fallbackFormat string) (*os.File, string, error) {

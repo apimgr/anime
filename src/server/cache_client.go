@@ -32,7 +32,7 @@ func newCacheClient(settings config.CacheConfig, configDir string) (*redis.Clien
 		}
 		options, err = redis.ParseURL(address)
 		if err != nil {
-			return nil, fmt.Errorf("parse server.cache.url; use the URL form")
+			return nil, fmt.Errorf("parse cache.url; use the URL form")
 		}
 	} else {
 		options = &redis.Options{
@@ -52,15 +52,15 @@ func newCacheClient(settings config.CacheConfig, configDir string) (*redis.Clien
 		if settings.TLSCA != "" {
 			caPath, pathErr := resolveCacheTLSPath(configDir, settings.TLSCA)
 			if pathErr != nil {
-				return nil, fmt.Errorf("invalid server.cache.tls_ca path")
+				return nil, fmt.Errorf("invalid cache.tls_ca path")
 			}
 			certificate, readErr := os.ReadFile(caPath)
 			if readErr != nil {
-				return nil, fmt.Errorf("read server.cache.tls_ca certificate")
+				return nil, fmt.Errorf("read cache.tls_ca certificate")
 			}
 			pool := x509.NewCertPool()
 			if !pool.AppendCertsFromPEM(certificate) {
-				return nil, fmt.Errorf("parse server.cache.tls_ca certificate")
+				return nil, fmt.Errorf("parse cache.tls_ca certificate")
 			}
 			tlsSettings.RootCAs = pool
 			tlsSettings.InsecureSkipVerify = false
@@ -69,11 +69,11 @@ func newCacheClient(settings config.CacheConfig, configDir string) (*redis.Clien
 			certPath, certErr := resolveCacheTLSPath(configDir, settings.TLSCert)
 			keyPath, keyErr := resolveCacheTLSPath(configDir, settings.TLSKey)
 			if certErr != nil || keyErr != nil {
-				return nil, fmt.Errorf("invalid server.cache TLS client certificate path")
+				return nil, fmt.Errorf("invalid cache TLS client certificate path")
 			}
 			pair, loadErr := tls.LoadX509KeyPair(certPath, keyPath)
 			if loadErr != nil {
-				return nil, fmt.Errorf("load server.cache TLS client certificate")
+				return nil, fmt.Errorf("load cache TLS client certificate")
 			}
 			tlsSettings.Certificates = []tls.Certificate{pair}
 		}

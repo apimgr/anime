@@ -30,7 +30,7 @@ On a running installation, the browser explorers are available at `/server/docs/
 
 The [configuration guide](configuration.md) documents scheduler tasks, metrics, GeoIP and security dataset updates, backup and restore, notification delivery, TLS renewal, log rotation, staged updates, and overlay settings. [Installation](installation.md) covers supported service managers and privilege setup.
 
-Server-rendered pages are `/`, `/quotes`, `/server/about`, `/server/help`, `/server/help/mcp`, `/server/preferences`, `/server/preferences/tokens`, `/server/preferences/sync`, `/server/security`, `/server/security/policy`, `/server/security/thanks`, `/server/security/report/{tracking_id}`, `/server/contact`, `/server/privacy`, `/server/terms`, `/server/dpo`, `/server/docs/swagger`, and `/server/docs/graphql`. `/server/healthz` is the canonical health page; `/healthz` is an optional direct alias when `server.healthz.root.enabled` is true. `/server` redirects to `/server/about`. See [API reference](api.md) for machine routes and action endpoints.
+Server-rendered pages are `/`, `/quotes`, `/server/about`, `/server/help`, `/server/help/mcp`, `/server/preferences`, `/server/preferences/tokens`, `/server/preferences/sync`, `/server/security`, `/server/security/policy`, `/server/security/thanks`, `/server/security/report/{tracking_id}`, `/server/contact`, `/server/privacy`, `/server/terms`, `/server/dpo`, `/server/docs/swagger`, and `/server/docs/graphql`. `/server/healthz` is the canonical health page; `/healthz` is an optional direct alias when `healthz.root.enabled` is true. `/server` redirects to `/server/about`. See [API reference](api.md) for machine routes and action endpoints.
 
 ## Documentation
 

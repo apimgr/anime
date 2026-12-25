@@ -9,11 +9,11 @@ docker compose -f docker/docker-compose.yml up -d
 ```
 
 The application listens on port 80 in the container.
-The application starts Tor automatically when its binary is available and persists its address in the mounted data volume. I2P is enabled by default in container mode. Published overlay addresses and health appear on `/server/help`; configure I2P under `server.i2p`.
+The application starts Tor automatically when its binary is available and persists its address in the mounted data volume. I2P is enabled by default in container mode. Published overlay addresses and health appear on `/server/help`; configure I2P under `i2p`.
 
 ## Binary
 
-Download the matching `anime-{os}-{arch}` release artifact, install it on the target host, and run `anime --help`. Use `anime --version` to inspect build information. By default, the server opens a local SQLite database under its database directory and embeds the quote collection in the binary. Operators can configure a remote libSQL database with `server.database.driver` and `server.database.url`.
+Download the matching `anime-{os}-{arch}` release artifact, install it on the target host, and run `anime --help`. Use `anime --version` to inspect build information. By default, the server opens a local SQLite database under its database directory and embeds the quote collection in the binary. Operators can configure a remote libSQL database with `db.driver` and `db.url`.
 
 The companion `anime-cli-{os}-{arch}` binary calls an existing service; pass `--server` or set `ANIME_SERVER_PRIMARY`.
 
@@ -49,7 +49,7 @@ Manual starts run in the foreground by default. Use `anime --daemon` or set
 `server.daemonize: true` for a detached manual start. Service starts and
 application containers always remain in the foreground. On Unix, a PID file
 is checked and created by default outside containers. Set
-`server.pidfile: false` to disable PID-file checks and creation; while PID files
+`server.pid: false` to disable PID-file checks and creation; while PID files
 are enabled, `--pid` or `PID_FILE` chooses their path.
 
 ### Updates
@@ -64,7 +64,7 @@ anime --update branch stable
 
 The update channel is stored in `server.yml`; `beta` includes stable releases, and `devel` also includes beta and rolling releases. `--maintenance update` is an alias for installing the current channel's update.
 
-The daily `update_check` scheduler honors `server.update.defer_days`. With
+The daily `update_check` scheduler honors `update.defer_days`. With
 `auto_install: false` it notifies the operator only. With `auto_install: true`,
 a root-started Unix service downloads and checksum-verifies an eligible release,
 stages it under the data directory, then exits with status 75 for a supervised

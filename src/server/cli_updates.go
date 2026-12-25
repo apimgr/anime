@@ -62,10 +62,10 @@ func (s *Server) handleAutodiscover(w http.ResponseWriter, r *http.Request) {
 	response.Server.APIVersion = "v1"
 	if s.cfg != nil {
 		response.CLIMinVersion = strings.TrimSpace(s.cfg.Server.Update.CLIMinVersion)
-		if s.cfg.Server.Tor.Expose && s.torManager != nil {
+		if s.cfg.Tor.Expose && s.torManager != nil {
 			response.Onion = s.torManager.OnionAddress()
 		}
-		if s.cfg.Server.I2P.Expose && s.i2pManager != nil {
+		if s.cfg.I2P.Expose && s.i2pManager != nil {
 			response.I2P = s.i2pManager.Status().Hostname
 		}
 	}

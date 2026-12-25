@@ -265,19 +265,23 @@ func (w *jsonArrayWriter) Close() error {
 	return err
 }
 
-func readNVDFeed(path string, visit func(string, json.RawMessage) error) (int, int, string, error) {
+func readNVDFeed(path string, visit func(string, json.RawMessage) error) (valid int, invalid int, firstInvalid string, resultErr error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return 0, 0, "", fmt.Errorf("open verified NVD feed %q: %w", path, err)
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil && resultErr == nil {
+			resultErr = fmt.Errorf("close verified NVD feed %q: %w", path, closeErr)
+		}
+	}()
 	decoder := json.NewDecoder(file)
 	token, err := decoder.Token()
 	if err != nil || token != json.Delim('{') {
 		return 0, 0, "", nvdFailure("TRANSIENT", "parse verified NVD feed %q: invalid object", path)
 	}
-	valid, invalid := 0, 0
-	firstInvalid := ""
+	valid, invalid = 0, 0
+	firstInvalid = ""
 	found := false
 	for decoder.More() {
 		keyToken, err := decoder.Token()
@@ -332,12 +336,16 @@ func readNVDFeed(path string, visit func(string, json.RawMessage) error) (int, i
 	return valid, invalid, firstInvalid, nil
 }
 
-func streamNVDArray(path string, visit func(json.RawMessage) error) error {
+func streamNVDArray(path string, visit func(json.RawMessage) error) (resultErr error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil && resultErr == nil {
+			resultErr = fmt.Errorf("close NVD database: %w", closeErr)
+		}
+	}()
 	decoder := json.NewDecoder(file)
 	token, err := decoder.Token()
 	if err != nil || token != json.Delim('[') {
@@ -366,12 +374,16 @@ func streamNVDArray(path string, visit func(json.RawMessage) error) error {
 	return nil
 }
 
-func atomicCopyFile(path string) error {
+func atomicCopyFile(path string) (resultErr error) {
 	source, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("read existing NVD database: %w", err)
 	}
-	defer source.Close()
+	defer func() {
+		if closeErr := source.Close(); closeErr != nil && resultErr == nil {
+			resultErr = fmt.Errorf("close existing NVD database: %w", closeErr)
+		}
+	}()
 	temp, err := os.CreateTemp(filepath.Dir(path), ".nvd.json-*.tmp")
 	if err != nil {
 		return fmt.Errorf("stage existing NVD database: %w", err)
