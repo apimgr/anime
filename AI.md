@@ -1,4 +1,4 @@
-# {PROJECT_NAME} GO API Specification - 0.0.202701021952
+# {PROJECT_NAME} GO API Specification - 0.0.202701022143
 
 **Name**: {project_name}
 
@@ -999,7 +999,7 @@ Always write messages so a developer reading only the step name + message unders
 
 ### Release Pre-flight Validation
 
-The GitHub Releases API returns HTTP 422 `"tag_name is not a valid tag"` when the tag does not exist at API call time or is malformed, so the release job owns the tag. **Publishing a version again replaces it:** when a release for the tag already exists (a tag pushed or recreated again), the job deletes that release and its assets and builds and publishes it fresh, so it is always current; stable, beta, alpha, devel and daily releases alike, on every provider. Only the release with the same tag is deleted, never another one (`1.0.8-devel` and `1.0.9-devel` are different releases); only `daily` replaces its single rolling release. **No release or image is published when a check fails:** every publishing workflow (release, beta, alpha, devel, daily, docker) runs test, lint, secret scan and vulnerability check in the same run and its publish jobs depend on them: GitHub, Gitea and Forgejo call `ci.yml` as a reusable workflow (job `checks`), GitLab and Jenkins order the check stages before every publishing stage. A tag that is missing or points elsewhere is deleted and recreated on the built commit; a tag already there is left alone, so the job never starts a second run. `release.yml`, `beta.yml`, `alpha.yml` and `devel.yml` may carry `workflow_dispatch` to re-run an existing tag: the run is started with that tag selected as the ref and there is no tag input.
+The GitHub Releases API returns HTTP 422 `"tag_name is not a valid tag"` when the tag does not exist at API call time or is malformed, so the release job owns the tag. **Publishing a version again replaces it:** when a release for the tag already exists (a tag pushed or recreated again), the job deletes that release and its assets and builds and publishes it fresh, so it is always current; stable, beta, alpha, devel and daily releases alike, on every provider. Only the release with the same tag is deleted, never another one (`1.0.8-devel` and `1.0.9-devel` are different releases); only `daily` replaces its single rolling release. Every lookup and delete fails closed: only a not-found answer (HTTP 404, or a tag listing that succeeds and is empty) counts as absent; any other failure stops the job and is never hidden with `|| true`. **No release or image is published when a check fails:** every publishing workflow (release, beta, alpha, devel, daily, docker) runs test, lint, secret scan and vulnerability check in the same run and its publish jobs depend on them: GitHub, Gitea and Forgejo call `ci.yml` as a reusable workflow (job `checks`), GitLab and Jenkins order the check stages before every publishing stage; a GitLab release job that has `needs:` names every check job in it, because `needs` skips the stage order. A tag that is missing or points elsewhere is deleted and recreated on the built commit; a tag already there is left alone, so the job never starts a second run. `release.yml`, `beta.yml`, `alpha.yml` and `devel.yml` may carry `workflow_dispatch` to re-run an existing tag: the run is started with that tag selected as the ref and there is no tag input.
 
 A release job writes the tag and the release, so its credential needs repository write as well as release write: `contents: write` on GitHub, a token with repository write on Gitea and Forgejo, a masked `GITLAB_TOKEN` project access token with the `api` scope on GitLab, and a credential with the same rights on Jenkins.
 
@@ -1029,9 +1029,10 @@ A release job writes the tag and the release, so its credential needs repository
     fi
     # the tag is recreated when it is missing or points elsewhere; one already on this commit is left, so no second run starts
     if [ "$(git rev-parse -q --verify "refs/tags/$tag^{commit}")" != "$(git rev-parse HEAD)" ]; then
-      git tag -d "$tag" 2>/dev/null || true
-      git push origin ":refs/tags/$tag" 2>/dev/null || true
-      git tag "$tag"
+      # fail-closed: an empty listing means the remote tag is absent; a failed listing or delete stops the job
+      remote="$(git ls-remote --tags origin "refs/tags/$tag")" || exit 1
+      if [ -n "$remote" ]; then git push origin ":refs/tags/$tag"; fi
+      git tag -f "$tag"
       git push origin "refs/tags/$tag"
     fi
     echo "Tag '$tag' is on $(git rev-parse HEAD)"
@@ -7935,6 +7936,8 @@ notify:
 
 **Self-healing limit.** Self-healing retries every 30 seconds without limit, a fixed value. A project that states a positive cap on failed attempts in IDEA.md `## Business logic` gets this behaviour: once it is reached retrying stops and the server stays in maintenance mode (writes keep answering `503`; reads keep working only while the database or a usable cache can answer them, and with neither, for example a remote database that is down and no usable cache, only the health endpoints answer and every other route is `503`). `maintenance.self_healing` in `/server/healthz` then reports `enabled: false`, `exhausted: true` and `next_attempt: null`; the audit log records `server.self_healing_exhausted` (reason, attempts); and one email (when email is configured) says operator action is needed. Its recipient is `contact.admin.email`, a configuration key read from `server.yml` or a drop-in, so it needs neither `users.db` nor any other database; the sender and the public contact addresses are never recipients. When that key is empty and the database is the failed component, no admin address can be read: nothing is sent, the ERROR log and the `server.self_healing_exhausted` audit event say so, and the maintenance dashboard shows the notice. The server leaves maintenance mode only when an operator removes the cause and restarts the service (`--service restart`); a restart also resets the attempt count.
 
+**There are no `maintenance.*` configuration keys.** The self-healing interval and what the automatic cleanup removes are fixed by this document, and the related settings are the keys it names where it uses them (`backup.retention.*`, `notify.email.events`). A limit or setting of a project's own is a project-specific key, defined in IDEA.md `## Business logic`.
+
 ### What Goes Where
 
 | Setting | Location |
@@ -8885,7 +8888,7 @@ These values are constants in code, never settings. A key of this name in a conf
 
 ### Unknown Keys
 
-**Unknown keys are removed.** A key that neither this specification nor IDEA.md defines is deleted from the file that holds it (`server.yml` or a `server.d/` drop-in; the client and agent do the same with their own file) when the file is loaded, with a byte-for-byte `.bak` copy beside it (`0600`, replaced by the next change, never loaded), an atomic rewrite and kept comments. The `.bak` is only the operator's copy of the file as written: nothing reads, converts or carries a value from it, so it is not legacy handling ("No Migrations"); the operator sets the value again under its current key. Nothing is warned about. A file that does not parse is never rewritten, and in a directory that cannot be written the key is simply ignored. The keys of "Recorded state" are known keys.
+**Unknown keys are removed.** A key that neither this specification nor IDEA.md defines is deleted from the file that holds it (`server.yml` or a `server.d/` drop-in; the client and agent do the same with their own file) when the file is loaded, with a byte-for-byte `.bak` copy beside it (`0600`, replaced by the next change, never loaded), an atomic rewrite and kept comments. The `.bak` is only the operator's copy of the file as written: nothing reads, converts or carries a value from it, so it is not legacy handling ("No Migrations"); the operator sets the value again under its current key. Nothing is warned about. A file that does not parse is never rewritten, by this cleanup or by any other write: a value the server would save into it at start (the random port, a task's picked `schedule`) is used for that run only and picked again at the next start, and startup does not fail for it. In a directory that cannot be written the key is simply ignored. The keys of "Recorded state" are known keys.
 
 ### No Migrations
 
@@ -8920,7 +8923,7 @@ These values are constants in code, never settings. A key of this name in a conf
 - **Temporary, while migrations are off: the AI turns the reset on.** A new project, one with no application code when the AI first works on it, has no install to reset: the AI adds nothing there. In every other project the AI adds the override to `SPEC.md` (creating the file when there is none) when it next works on the project, with the extra line `set_by: specification` under the same heading. It adds nothing when `SPEC.md` already has an `app_reset` line, and never changes a line the user decided, `app_reset: false` included. When this specification no longer holds this paragraph, the AI turns every `## App reset` section marked `set_by: specification` into `app_reset: false` with its `reset_floor`, as above.
 - **A reset starts the counters over.** A reset is a clean slate, so every internal version counter goes back to its first value (`1`, or `0` where the counter starts at `0`): a migration or schema version `3` becomes the first again, and a name such as a cache `*_V4` is renamed `*_V1`. This covers every counter of that kind; the old numbers, names and the code that only reads them are deleted, never kept beside the new ones. It does NOT cover the product release version, `spec_version` and other timestamps, or versions owned by someone else (a dependency, a protocol, a file format of a standard). A defined default is never changed or removed by this: if the default of a setting is `color=red`, it stays `red`.
 - **Reset is step 0 of startup, then startup runs as normal.** It deletes only for a project whose `SPEC.md` sets `app_reset` or a `reset_floor` (above); without either it only reads the record, gives the one WARN for an install older than the cutoff and goes on. Only a server start runs it, never `--help`, `--version`, `--status`, `--service`, `--maintenance` or `--update`. It runs in exactly this order, and each step uses only what the earlier ones produced:
-  1. **Run context and paths.** Resolve root or user, container or host, and every app directory. Every instance holds a shared advisory lock on `{config_dir}/instance.lock` (the file and its directory are created when missing) from here until it exits, whether or not its build can reset. A start with a stale store takes that lock exclusive before it changes anything; when it cannot, another instance is running: stop as "already running". It also stops when the PID file (the path of `--pid`, else `PID_FILE`, else the platform default; no configuration is read) names another running instance of this server; `server.pid_file` is not read here. A container and Windows have no PID file, so there only the lock applies. Nothing else is touched.
+  1. **Run context and paths.** Resolve root or user, container or host, and every app directory. Every instance holds a shared advisory lock on `{config_dir}/instance.lock` (the file and its directory are created when missing) from here until it exits, whether or not its build can reset. A start with a stale store takes that lock exclusive before it changes anything; when it cannot, another instance is running: stop as "already running". It also stops when the PID file (the path of `--pid`, else `PID_FILE`, else the platform default; no configuration is read) names another running instance of this server; `server.pid_file` is not read here: it governs the PID steps of a normal start, and an instance running with it `false` writes no PID file, so the lock alone detects that instance. A container and Windows have no PID file, so there only the lock applies. Nothing else is touched.
   2. **Read the configuration, read-only.** `server.yml`, `server.d/`, `secrets.yml` and, when nothing is saved, the init-only `DATABASE_URL`, `DB_*`, `CACHE_URL` and `CACHE_*`, with `${NAME}` references expanded. Current key names only. Nothing is written, generated or defaulted to disk; the private-path rules apply to this read as to any other, and a permission they correct is the one change allowed. Step 0 is not a setup command, so the rule that setup never resets a configuration does not apply to it.
   3. **Connect to the database.** Open the database named by `db.url` or `db.driver`, with the TLS files the configuration names; without a remote database, open `server.db` read-only. When a configured remote database, the primary or any member, cannot be reached, delete nothing: startup continues into `maintenance` and the next start tries again.
   4. **Read the two records.** The database's, `server_state`, and the node's own, `server.spec_version` in its `server.yml`. An install that has run has a record or a database (the local mirror counts); a configuration written by hand for a first start has neither and is never wiped. A store is **stale** when its record is missing or older than the cutoff; a database that holds none of the application's tables is not a store and is never stale. When neither is stale, close the connections and go to normal startup.
@@ -11441,6 +11444,21 @@ The client binary applies the same pre-scan to its own command flags (PART 32). 
 | **Color only on a terminal** | ANSI color and emoji are never written to a pipe or file. A non-empty `NO_COLOR` turns off all color and emojis and nothing overrides it. On a terminal, `--color=off` always disables ANSI, and `--color=on` is the only override for `TERM=dumb`; emojis are always off for `TERM=dumb`, and explicit `terminal.color`/`terminal.emoji` decide only while `NO_COLOR` is unset |
 | **Logging is separate** | Log files, console log lines and their levels follow the logging PART; this section governs what a command prints as its own output. A fatal startup failure is printed to stderr before the process exits AND logged |
 | **`--status`** | Always write the status report to stdout. Healthy exits `0`; degraded or unhealthy exits `1` and also writes a concise reason to stderr. A failed health query exits non-zero with its error on stderr. The update field follows “Persisted Update Check Result” and never makes a release-service request (`--status` itself only queries the local health endpoint, and on Windows the Service Control Manager) |
+
+### Terminal Output and Data Safety
+
+**Applies to everything a CLI or TUI prints, from every binary. Data is every string the program did not fix itself: a server response, another user's content (a paste, a name, a title), a file or host name, a remote error message, a completion candidate.**
+
+| Rule | Requirement |
+|------|-------------|
+| **Data is only text** | Data is never passed to a shell, `eval` or any interpreter, never used as a format string, and never executed or interpreted. A completion script never evaluates a candidate |
+| **Made for a person** | Person-facing output is formatted: aligned columns, wrapping to the terminal width, and dates, sizes and durations as "Human-Readable Values (Frontend)" defines them. Color, symbols and box drawing follow the color and terminal rules of this part. A value is shortened only on a terminal, with a visible ellipsis |
+| **Cleaned for a terminal** | Before data is written to a terminal, every control character except newline and tab is shown visibly as an escape (`\x1b`, `\x9b`, `\u202e`) and never sent raw: C0, DEL and C1 (so no ANSI, OSC or DCS sequence takes effect) and the bidirectional controls (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069). A CR directly before a newline is dropped, and invalid UTF-8 shows as U+FFFD. In a one-line position (table cell, list row, prompt, error line, window title) newline and tab become a space. The program adds its own color codes only after cleaning. This covers stdout, stderr, the pager's input and every TUI widget |
+| **One helper** | `CleanLine` and `CleanText` in `common/terminal` (one-line and multi-line); every write of data to a terminal goes through one of them |
+| `table` | The default, made for a person. Cleaned on a terminal. When stdout is not a terminal, values are neither cleaned nor shortened, but it stays a layout (padding and wrapping), so exact data is taken from `plain` or `json` |
+| `plain` | Cleaned on a terminal. When stdout is not a terminal, a content value is written byte for byte |
+| `json` | Always a valid JSON document, the same on a terminal and off it: the characters listed above, and newline and tab where JSON requires it, are written as JSON escapes (`\u001b`, `\u009b`, `\u202e`), which decode to the same data |
+| **Saved files** | A file the program saves from data holds the bytes exactly as received and is created without any execute bit. No flag sends uncleaned bytes to a terminal: pipe or save them to keep them exact |
 
 ### Exit Codes
 
@@ -14730,7 +14748,7 @@ func EnsurePIDFile(path string, isRoot bool) error {
 
 **Two PID files, never one:** the server's OWN PID file is `/var/run/{internal_org}/{internal_name}/{internal_name}.pid` (steps 11-12 of the startup). A service manager that needs a PID file of its own (OpenRC `pidfile` with `command_background=true`, FreeBSD `daemon -P`, SysV `start-stop-daemon --make-pidfile`) uses a DIFFERENT path, `/var/run/{internal_org}-{internal_name}.pid`; sharing the path makes the server read the supervisor's PID as its own and exit "already running".
 
-**Containers and Windows: no PID file.** On Windows the Service Control Manager tracks the process, so the PID file steps are skipped there too (`--status` on Windows asks the Service Control Manager for the service state and the health endpoint for health; when the SCM query itself fails (access denied, RPC error, service not installed) the report is still written, with the service state shown as `unknown` plus the failure class, and the exit code follows the health result alone). When `isContainer()` is true, skip PID file creation and checking entirely (the `server.pid_file: true` config default is ignored, exactly as it is on Windows, where the setting has no effect). On Unix outside containers `server.pid_file: false` skips the PID file steps (11 and 12) entirely, so a second instance is then not detected by PID. The container runtime supervises the process, and PIDs are namespace-local - a PID file on a mounted volume read from the host or another container points at the wrong process or produces a false "already running".
+**Containers and Windows: no PID file.** On Windows the Service Control Manager tracks the process, so the PID file steps are skipped there too (`--status` on Windows asks the Service Control Manager for the service state and the health endpoint for health; when the SCM query itself fails (access denied, RPC error, service not installed) the report is still written, with the service state shown as `unknown` plus the failure class, and the exit code follows the health result alone). When `isContainer()` is true, skip PID file creation and checking entirely (the `server.pid_file: true` config default is ignored, exactly as it is on Windows, where the setting has no effect). On Unix outside containers `server.pid_file: false` skips the PID file steps (11 and 12) entirely, so a second instance is then not detected by PID (reset step 0 still reads a PID file that exists and holds the instance lock, PART 5). The container runtime supervises the process, and PIDs are namespace-local - a PID file on a mounted volume read from the host or another container points at the wrong process or produces a false "already running".
 
 ```go
 // CheckPIDFile checks if PID file exists and if the process is still running
@@ -16843,7 +16861,7 @@ web:
 | Field | Required | Description |
 |-------|----------|-------------|
 | `Contact` | YES | One or more lines in order of preference (RFC 9116): first the repo's GitHub private vulnerability reporting URL (`web.security_txt.report_url`), then the instance security-report form (`/server/contact?security_id={id}`, auto-generated — see "Security Reports"), last the `mailto:` CC address (prefix added automatically) |
-| `Expires` | YES | Expiration date (auto-renewed yearly by default) |
+| `Expires` | YES | Expiration date, calculated at generation one year ahead; not configurable |
 | `Preferred-Languages` | NO | Derived, never configured separately: the language tags of `i18n.available_languages` (BCP 47, comma-separated as RFC 9116 section 2.5.8 requires), `i18n.default_language` first; omitted when only one language is available, and always omitted over Tor and I2P (locale fingerprinting) |
 | `Policy` | YES | The disclosure policy page at `/server/security/policy` (RFC 9116: a link to the security policy). The overview at `/server/security` renders the same information as this file plus plain-language reporting instructions. See "Security Reports" → "Public Pages". |
 
@@ -17156,7 +17174,7 @@ CREATE TABLE IF NOT EXISTS security_thanks (
 |---------|---------------|
 | **Disclosure feature** — coordinated-disclosure pipeline (reports, policy page, hall of fame, GPG keypair) | Configured via config file; security reports accessible via public `/server/security/*` routes |
 | **Runtime defense** — IP blocks, allow-lists, token revocation | Configured via config file; see PART 11 → "IP Block Management" |
-| **`security.txt` content** — `Expires`, keyservers list, languages | `Expires` and the keyservers via `web.security.*`; the `Preferred-Languages` line has no key of its own: it is derived from `i18n.available_languages` ("`Preferred-Languages`" in the security.txt field table) |
+| **`security.txt` content** — keyservers list | The keyservers via `web.security_txt.*`; the `Expires` line is calculated at generation, and the `Preferred-Languages` line has no key of its own: it is derived from `i18n.available_languages` ("`Preferred-Languages`" in the security.txt field table) |
 | **Disclosure policy page** — `/server/security/policy` body | Configured via `web.security_txt.policy` (Markdown) |
 
 ### GPG Keypair Management (`--maintenance pgp` / `server.operator_token`)
@@ -18404,7 +18422,7 @@ proxy:
   ip_header: auto
 ```
 
-**Terms.** In this specification `trusted_proxies` names the effective trusted set (the always-trusted ranges plus the `proxy.trusted` list), `additional` is the `proxy.trusted` list and `client_ip_header` is the `proxy.ip_header` key; they are concepts, never configuration keys, and only `proxy.trusted` and `proxy.ip_header` appear in `server.yml`. `proxy.trusted` takes only single IP addresses and CIDRs; a DNS name is an invalid entry (the invalid-value rule of the layer), because trust that follows a name resolved at request time could be moved by whoever controls that DNS record.
+**Terms.** In this specification `trusted_proxies` names the effective trusted set (the always-trusted ranges plus the `proxy.trusted` list); it is a concept, never a configuration key or an API field. The keys are `proxy.trusted` and `proxy.ip_header`, wherever they are written or sent. `proxy.trusted` takes only single IP addresses and CIDRs; a DNS name is an invalid entry (the invalid-value rule of the layer), because trust that follows a name resolved at request time could be moved by whoever controls that DNS record.
 
 **Used by `X-Forwarded-*` trust gate.** Every header-based detection chain in the spec — `BuildURL(r, ...)` (PART 8 → "Resolution Order"), CORS allow-list resolution (PART 16), CSP `connect-src` learning, domain-learning algorithm — only honors the following proxy headers when the **immediate peer's IP** is in `trusted_proxies` (the always-trusted ranges in the table below, which include the configured listen address's `/24`, plus the `additional` allow-list):
 
@@ -18414,7 +18432,7 @@ proxy:
 | **Proto** | `X-Forwarded-Proto`, `X-Forwarded-Ssl`, `X-Url-Scheme`, `Front-End-Https` |
 | **Port** | `X-Forwarded-Port`, `X-Real-Port` |
 | **Base path** | `X-Forwarded-Prefix`, `X-Forwarded-Path`, `X-Script-Name` |
-| **Client IP** | `X-Forwarded-For`, `Forwarded`, `CF-Connecting-IP`, `True-Client-IP`, `X-Real-IP`, `X-Client-IP` (the six names `auto` tries in this order; `client_ip_header` may instead pin any ONE header name of 1–64 token characters, and then only that header is read; either way it is resolved by the right-to-left walk) |
+| **Client IP** | `X-Forwarded-For`, `Forwarded`, `CF-Connecting-IP`, `True-Client-IP`, `X-Real-IP`, `X-Client-IP` (the six names `auto` tries in this order; `proxy.ip_header` may instead pin any ONE header name of 1–64 token characters, and then only that header is read; either way it is resolved by the right-to-left walk) |
 
 All of these headers are supported regardless of proxy vendor (Nginx, Caddy, HAProxy, Traefik, Apache, Cloudflare Tunnels, AWS ALB, etc.). Headers from non-trusted peers are dropped before resolution runs, so an attacker reaching the binary directly cannot inject a forged Host into the learned-origins list.
 
@@ -18969,7 +18987,7 @@ analytics:
 
 **Tracking MUST NOT weaken the CSP (`script-src 'self'`, no `'unsafe-inline'`).** The snippets below are shown in HTML form for readability, but they are never written inline into pages:
 
-- Every inline `<script>` body is served as same-origin JavaScript from `GET /server/tracking.js`, generated from the `tracking` config. It sends `Cache-Control: no-cache` and returns `404` when tracking is disabled or consent has not been given.
+- Every inline `<script>` body is served as same-origin JavaScript from `GET /server/tracking.js`, generated from the `analytics` config. It sends `Cache-Control: no-cache` and returns `404` when tracking is disabled or consent has not been given.
 - The page includes only external tags: the provider's `<script async src="...">` line and `<script async src="/server/tracking.js"></script>`, and only when tracking is configured AND consent is given.
 - The CSP builder adds only the configured provider's host to `script-src` and `connect-src` (for example `https://www.googletagmanager.com`, `https://www.google-analytics.com`, or the Matomo, Piwik or OWA host). No `'unsafe-inline'`, nonce or hash is ever added for tracking.
 - **Tor and I2P:** tracking is never rendered for requests served through the onion or I2P address — provider scripts are clearnet endpoints and calling them leaks the request off Tor — and `/server/tracking.js` returns `404` there.
@@ -19061,7 +19079,7 @@ func trackerFor(cfg TrackingConfig) (tracker, bool) {
 // same-origin /server/tracking.js tag when the provider has a script body.
 // The caller renders it only when tracking is configured AND consent is given.
 func TrackingScript() template.HTML {
-    t, ok := trackerFor(config.Get().Tracking)
+    t, ok := trackerFor(config.Get().Analytics)
     if !ok {
         return ""
     }
@@ -19077,7 +19095,7 @@ func TrackingScript() template.HTML {
 // this is empty, tracking is disabled, consent is missing, or the request came
 // through the onion or I2P address.
 func TrackingScriptBody() string {
-    t, ok := trackerFor(config.Get().Tracking)
+    t, ok := trackerFor(config.Get().Analytics)
     if !ok {
         return ""
     }
@@ -19089,7 +19107,7 @@ func TrackingScriptBody() string {
 // "Body and Page-Chrome Conformance" rule 1 (after the toast region and the dialogs, before
 // the one closing <script>), under the same consent / non-overlay conditions as TrackingScript().
 func TrackingNoscript() template.HTML {
-    cfg := config.Get().Tracking
+    cfg := config.Get().Analytics
     if cfg.Type != "simple" {
         return ""
     }
@@ -19109,7 +19127,7 @@ func TrackingNoscript() template.HTML {
 
 ### Analytics Tracking Configuration (config file)
 
-Analytics tracking is configured via `tracking` config keys.
+Analytics tracking is configured via `analytics` config keys.
 
 **Conditional URL Field:**
 ```
@@ -19509,7 +19527,7 @@ func (p *PrivacyConfig) IsCCPAApplicable() bool {
 // Template function for privacy page
 func privacyData(r *http.Request) PrivacyTemplateData {
     cfg := config.Get().Server.Privacy
-    tracking := config.Get().Tracking
+    tracking := config.Get().Analytics
 
     // Check CCPA opt-out cookie
     ccpaOptedOut := false
@@ -19562,7 +19580,7 @@ type PrivacyTemplateData struct {
 |----------|-------------|-------------|
 | **Essential** | No | Owner token, CSRF token, security - required |
 | **Preferences** | Yes | Theme, language, UI settings |
-| **Analytics** | Yes | Tracking (only if `tracking` configured) |
+| **Analytics** | Yes | Tracking (only if `analytics` is configured) |
 
 ### Consent Storage
 
@@ -19663,7 +19681,7 @@ func CanSetPreferenceCookie(r *http.Request) bool {
 // CanLoadAnalytics checks if analytics should be loaded
 func CanLoadAnalytics(r *http.Request) bool {
     consent := r.Context().Value(consentKey).(*ConsentState)
-    return consent != nil && consent.Analytics && config.Get().Tracking.Type != ""
+    return consent != nil && consent.Analytics && config.Get().Analytics.Type != ""
 }
 ```
 
@@ -19761,7 +19779,7 @@ All settings above are configured via config file:
 | Section | Settings |
 |---------|----------|
 | Request Limits | Body size, timeouts |
-| Compression | Enable, level, MIME types |
+| Compression | Level (`0` turns compression off) |
 | Trusted Proxies | Additional IPs/CIDRs, client IP header |
 | Rate Limiting | Requests and window; always on, with no enable setting |
 | i18n | Default language, supported languages |
@@ -21890,7 +21908,7 @@ Build Process
 Both specs automatically in sync with project
 ```
 
-**Snapshot update policy:** An intentional API change generates candidates under the project temp root, reviews them, then promotes them to the committed snapshot paths in the same source change. Routine builds, tests, and provider workflows only generate and compare temp candidates; they never rewrite the checkout. Promotion is a manual step: a failed comparison keeps its run directory and prints the candidate paths; the maintainer reviews the diff, copies each accepted candidate over its committed snapshot, and commits it with the change. No Makefile target (the set stays at six), script or workflow ever writes a committed snapshot.
+**Snapshot update policy:** An intentional API change generates candidates under the project temp root, reviews them, then promotes them to the committed snapshot paths in the same source change. Routine builds, tests, and provider workflows only generate and compare temp candidates; they never rewrite the checkout. Promotion is a manual step: a failed comparison keeps its run directory and prints the candidate paths; the maintainer reviews the diff, copies each accepted candidate over its committed snapshot, and commits it with the change. Generation and comparison are steps inside those builds and tests, not a target of their own (the set stays at seven), and no Makefile target, script or workflow ever writes a committed snapshot.
 
 **Implementation:**
 - Use Go struct tags and comments for documentation
@@ -31023,7 +31041,7 @@ A `GET`, `HEAD` or `OPTIONS` request is never checked and never changes product 
 
 ### Configuration
 
-**Note:** Analytics tracking → `tracking` (PART 12). Privacy/consent → `privacy` (PART 12).
+**Note:** Analytics tracking → `analytics` (PART 12). Privacy/consent → `privacy` (PART 12).
 
 **The custom branding block at the top of the footer (inside `<footer class="site-footer">`, above the built-in Application Footer rows) is `branding.content.footer`** ("Page Content"):
 
@@ -31505,7 +31523,7 @@ document.querySelectorAll('form[action="/server/ccpa"]').forEach(function(form) 
 | Condition | Show Banner | Essential | Preferences | Analytics |
 |-----------|-------------|-----------|-------------|-----------|
 | No `cookie_consent` cookie (first visit) | **Yes** | Yes (always) | Wait | Wait |
-| Accept All clicked | No | Yes | **Yes** | **Yes** (if `tracking` configured) |
+| Accept All clicked | No | Yes | **Yes** | **Yes** (if `analytics` is configured) |
 | Decline clicked | No | Yes | No | No |
 | Custom preferences saved | No | Yes | User choice | User choice |
 
@@ -31517,7 +31535,7 @@ document.querySelectorAll('form[action="/server/ccpa"]').forEach(function(form) 
 |----------|-------------|----------|
 | **Essential** | No | Session, CSRF token, auth |
 | **Preferences** | Yes | Theme, language, UI settings |
-| **Analytics** | Yes | Tracking (only if `tracking` configured) |
+| **Analytics** | Yes | Tracking (only if `analytics` is configured) |
 
 ### Decline Behavior
 
@@ -31562,7 +31580,7 @@ func CheckTrackingAllowed(r *http.Request) bool {
         // No consent or declined
         return false
     }
-    return config.Get().Tracking.Type != ""
+    return config.Get().Analytics.Type != ""
 }
 
 // Template function - only inject tracking if allowed
@@ -32255,7 +32273,7 @@ Language is detected automatically and changed in Preferences. It is never a hea
 - `ccpa.user_opted_out`: From the `ccpa_opt_out` cookie check
 - `extension`: The sanitized `branding.content.privacy` extension for the request's language, from `operatorHTML(r, "privacy")`; `""` when there is none
 
-**Note:** The `tracking` and `third_party.services` fields are populated based on `tracking` config. If no tracking is configured, they remain empty.
+**Note:** The `tracking` and `third_party.services` fields are populated based on `analytics` config. If no tracking is configured, they remain empty.
 
 **Privacy Configuration (config file):**
 
@@ -33726,7 +33744,7 @@ scheduler:
     enabled: false
 ```
 
-**Randomized start time.** The built-in tasks that download from a third party (`geoip_update`, `blocklist_update`, `cve_update`, `update_check`) have no fixed default time: on many applications of one server, one address, a fixed time sends every request at once. At first run (and whenever its `schedule` key is missing) the server picks for EACH of them its own random minute from 03:00 to 05:59 with a cryptographic random source and saves it as that task's `schedule` (a missing key in `server.yml`, as the random port is saved) (`geoip_update` stays weekly on Sunday, the others daily), so it survives restarts and the admin can see and change it.
+**Randomized start time.** The built-in tasks that download from a third party (`geoip_update`, `blocklist_update`, `cve_update`, `update_check`) have no fixed default time: on many applications of one server, one address, a fixed time sends every request at once. At first run (and whenever its `schedule` key is missing) the server picks for EACH of them its own random minute from 03:00 to 05:59 with a cryptographic random source and saves it as that task's `schedule` (a missing key in `server.yml`, as the random port is saved; a `server.yml` that does not parse is not rewritten, so the picked time then holds for this run only, PART 5 "Unknown keys") (`geoip_update` stays weekly on Sunday, the others daily), so it survives restarts and the admin can see and change it.
 
 ### Schedule Format
 
@@ -40370,6 +40388,38 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # required: full history needed to inspect and push tags
+          fetch-depth: 0
+
+      - name: Ensure release tag
+        shell: bash
+        env:
+          CONTEXT_REF: ${{ github.ref }}
+        run: |
+          ref="${CONTEXT_REF}"
+          if [[ "$ref" != refs/tags/* ]]; then
+            echo "::error::release.yml triggered on non-tag ref '$ref'. Releases require a tag push (refs/tags/{tag})."
+            exit 1
+          fi
+          tag="${ref#refs/tags/}"
+          if ! [[ "$tag" =~ ^[vV]?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag '$tag' is not a stable release tag (MAJOR.MINOR.PATCH, optional leading v or V; a -beta tag belongs to beta.yml, an -alpha tag to alpha.yml, a -devel tag to devel.yml)."
+            exit 1
+          fi
+          if printf '%s' "$tag" | grep -qP '[[:space:][:cntrl:]]'; then
+            echo "::error::Tag '$tag' contains whitespace or control characters and is not a valid GitHub tag name."
+            exit 1
+          fi
+          # the tag is recreated when it is missing or points elsewhere; one already on this commit is left, so no second run starts
+          if [ "$(git rev-parse -q --verify "refs/tags/$tag^{commit}")" != "$(git rev-parse HEAD)" ]; then
+            # fail-closed: an empty listing means the remote tag is absent; a failed listing or delete stops the job
+            remote="$(git ls-remote --tags origin "refs/tags/$tag")" || exit 1
+            if [ -n "$remote" ]; then git push origin ":refs/tags/$tag"; fi
+            git tag -f "$tag"
+            git push origin "refs/tags/$tag"
+          fi
+          echo "Tag '$tag' is on $(git rev-parse HEAD)"
 
       - name: Download all artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
@@ -40425,7 +40475,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ env.RELEASE_TAG }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then gh release delete "$TAG" --yes; fi
+          # fail-closed: only HTTP 404 means there is no release
+          code="$(curl -q -sS -o "$RUNNER_TEMP/release.json" -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$TAG")"
+          case "$code" in
+            200) curl -q -sSf -o /dev/null -X DELETE -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/$(jq -r .id "$RUNNER_TEMP/release.json")" ;;
+            404) ;;
+            *) echo "::error::looking up release $TAG failed (HTTP $code)"; exit 1 ;;
+          esac
 
       - name: Create Release
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5  # v3.1.1
@@ -40635,7 +40691,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then gh release delete "$TAG" --yes; fi
+          # fail-closed: only HTTP 404 means there is no release
+          code="$(curl -q -sS -o "$RUNNER_TEMP/release.json" -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$TAG")"
+          case "$code" in
+            200) curl -q -sSf -o /dev/null -X DELETE -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/$(jq -r .id "$RUNNER_TEMP/release.json")" ;;
+            404) ;;
+            *) echo "::error::looking up release $TAG failed (HTTP $code)"; exit 1 ;;
+          esac
 
       - name: Create Release
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5  # v3.1.1
@@ -40846,7 +40908,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then gh release delete "$TAG" --yes; fi
+          # fail-closed: only HTTP 404 means there is no release
+          code="$(curl -q -sS -o "$RUNNER_TEMP/release.json" -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$TAG")"
+          case "$code" in
+            200) curl -q -sSf -o /dev/null -X DELETE -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/$(jq -r .id "$RUNNER_TEMP/release.json")" ;;
+            404) ;;
+            *) echo "::error::looking up release $TAG failed (HTTP $code)"; exit 1 ;;
+          esac
 
       - name: Create Release
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5  # v3.1.1
@@ -41057,7 +41125,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then gh release delete "$TAG" --yes; fi
+          # fail-closed: only HTTP 404 means there is no release
+          code="$(curl -q -sS -o "$RUNNER_TEMP/release.json" -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$TAG")"
+          case "$code" in
+            200) curl -q -sSf -o /dev/null -X DELETE -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/$(jq -r .id "$RUNNER_TEMP/release.json")" ;;
+            404) ;;
+            *) echo "::error::looking up release $TAG failed (HTTP $code)"; exit 1 ;;
+          esac
 
       - name: Create Release
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5  # v3.1.1
@@ -41261,8 +41335,15 @@ jobs:
 
       - name: Delete previous daily release
         run: |
-          gh release delete daily --yes 2>/dev/null || true
-          git push origin :refs/tags/daily 2>/dev/null || true
+          # fail-closed: only "not found" counts as absent
+          code="$(curl -q -sS -o "$RUNNER_TEMP/release.json" -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/daily")"
+          case "$code" in
+            200) curl -q -sSf -o /dev/null -X DELETE -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/$(jq -r .id "$RUNNER_TEMP/release.json")" ;;
+            404) ;;
+            *) echo "::error::looking up release daily failed (HTTP $code)"; exit 1 ;;
+          esac
+          remote="$(git ls-remote --tags origin refs/tags/daily)"
+          if [ -n "$remote" ]; then git push origin :refs/tags/daily; fi
         env:
           GH_TOKEN: ${{ github.token }}
 
@@ -42059,6 +42140,38 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # required: full history needed to inspect and push tags
+          fetch-depth: 0
+
+      - name: Ensure release tag
+        shell: bash
+        env:
+          CONTEXT_REF: ${{ github.ref }}
+        run: |
+          ref="${CONTEXT_REF}"
+          if [[ "$ref" != refs/tags/* ]]; then
+            echo "::error::release.yml triggered on non-tag ref '$ref'. Releases require a tag push (refs/tags/{tag})."
+            exit 1
+          fi
+          tag="${ref#refs/tags/}"
+          if ! [[ "$tag" =~ ^[vV]?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag '$tag' is not a stable release tag (MAJOR.MINOR.PATCH, optional leading v or V; a -beta tag belongs to beta.yml, an -alpha tag to alpha.yml, a -devel tag to devel.yml)."
+            exit 1
+          fi
+          if printf '%s' "$tag" | grep -qP '[[:space:][:cntrl:]]'; then
+            echo "::error::Tag '$tag' contains whitespace or control characters and is not a valid tag name."
+            exit 1
+          fi
+          # the tag is recreated when it is missing or points elsewhere; one already on this commit is left, so no second run starts
+          if [ "$(git rev-parse -q --verify "refs/tags/$tag^{commit}")" != "$(git rev-parse HEAD)" ]; then
+            # fail-closed: an empty listing means the remote tag is absent; a failed listing or delete stops the job
+            remote="$(git ls-remote --tags origin "refs/tags/$tag")" || exit 1
+            if [ -n "$remote" ]; then git push origin ":refs/tags/$tag"; fi
+            git tag -f "$tag"
+            git push origin "refs/tags/$tag"
+          fi
+          echo "Tag '$tag' is on $(git rev-parse HEAD)"
 
       - name: Download all artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
@@ -42114,9 +42227,14 @@ jobs:
           CONTEXT_REPOSITORY: ${{ github.repository }}
           CONTEXT_SERVER_URL: ${{ github.server_url }}
         run: |
-          curl -q -sS -X DELETE \
+          # fail-closed: 404 means there is no release; any other failure stops the job
+          code="$(curl -q -sS -o /dev/null -w '%{http_code}' -X DELETE \
             -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
-            "${CONTEXT_SERVER_URL}/api/v1/repos/${CONTEXT_REPOSITORY}/releases/tags/${TAG}" || true
+            "${CONTEXT_SERVER_URL}/api/v1/repos/${CONTEXT_REPOSITORY}/releases/tags/${TAG}")"
+          case "$code" in
+            204|404) ;;
+            *) echo "::error::deleting release ${TAG} failed (HTTP $code)"; exit 1 ;;
+          esac
 
       - name: Create Release
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5  # v3.1.1
@@ -42321,9 +42439,14 @@ jobs:
           CONTEXT_REPOSITORY: ${{ github.repository }}
           CONTEXT_SERVER_URL: ${{ github.server_url }}
         run: |
-          curl -q -sS -X DELETE \
+          # fail-closed: 404 means there is no release; any other failure stops the job
+          code="$(curl -q -sS -o /dev/null -w '%{http_code}' -X DELETE \
             -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
-            "${CONTEXT_SERVER_URL}/api/v1/repos/${CONTEXT_REPOSITORY}/releases/tags/${TAG}" || true
+            "${CONTEXT_SERVER_URL}/api/v1/repos/${CONTEXT_REPOSITORY}/releases/tags/${TAG}")"
+          case "$code" in
+            204|404) ;;
+            *) echo "::error::deleting release ${TAG} failed (HTTP $code)"; exit 1 ;;
+          esac
 
       - name: Create Release
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5  # v3.1.1
@@ -42530,9 +42653,14 @@ jobs:
           CONTEXT_REPOSITORY: ${{ github.repository }}
           CONTEXT_SERVER_URL: ${{ github.server_url }}
         run: |
-          curl -q -sS -X DELETE \
+          # fail-closed: 404 means there is no release; any other failure stops the job
+          code="$(curl -q -sS -o /dev/null -w '%{http_code}' -X DELETE \
             -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
-            "${CONTEXT_SERVER_URL}/api/v1/repos/${CONTEXT_REPOSITORY}/releases/tags/${TAG}" || true
+            "${CONTEXT_SERVER_URL}/api/v1/repos/${CONTEXT_REPOSITORY}/releases/tags/${TAG}")"
+          case "$code" in
+            204|404) ;;
+            *) echo "::error::deleting release ${TAG} failed (HTTP $code)"; exit 1 ;;
+          esac
 
       - name: Create Release
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5  # v3.1.1
@@ -42739,9 +42867,14 @@ jobs:
           CONTEXT_REPOSITORY: ${{ github.repository }}
           CONTEXT_SERVER_URL: ${{ github.server_url }}
         run: |
-          curl -q -sS -X DELETE \
+          # fail-closed: 404 means there is no release; any other failure stops the job
+          code="$(curl -q -sS -o /dev/null -w '%{http_code}' -X DELETE \
             -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
-            "${CONTEXT_SERVER_URL}/api/v1/repos/${CONTEXT_REPOSITORY}/releases/tags/${TAG}" || true
+            "${CONTEXT_SERVER_URL}/api/v1/repos/${CONTEXT_REPOSITORY}/releases/tags/${TAG}")"
+          case "$code" in
+            204|404) ;;
+            *) echo "::error::deleting release ${TAG} failed (HTTP $code)"; exit 1 ;;
+          esac
 
       - name: Create Release
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5  # v3.1.1
@@ -42939,13 +43072,16 @@ jobs:
           CONTEXT_REPOSITORY: ${{ github.repository }}
           CONTEXT_SERVER_URL: ${{ github.server_url }}
         run: |
-          # Use Gitea API to delete previous daily release
-          curl -X DELETE \
-            -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
-            "${CONTEXT_SERVER_URL}/api/v1/repos/${CONTEXT_REPOSITORY}/releases/tags/daily" || true
-          curl -X DELETE \
-            -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
-            "${CONTEXT_SERVER_URL}/api/v1/repos/${CONTEXT_REPOSITORY}/tags/daily" || true
+          # Delete the previous daily release, then its tag; fail-closed: 404 means absent, any other failure stops the job
+          for path in releases/tags/daily tags/daily; do
+            code="$(curl -q -sS -o /dev/null -w '%{http_code}' -X DELETE \
+              -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
+              "${CONTEXT_SERVER_URL}/api/v1/repos/${CONTEXT_REPOSITORY}/${path}")"
+            case "$code" in
+              204|404) ;;
+              *) echo "::error::deleting ${path} failed (HTTP $code)"; exit 1 ;;
+            esac
+          done
 
       - name: Create Release
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5  # v3.1.1
@@ -43773,11 +43909,26 @@ release:
     - build:freebsd-amd64
     - build:freebsd-arm64
     - sbom:release
+    # needs skips the stage order, so every check is named here
+    - lint
     - test
+    - secret-scan
+    - workflow-policy
+    - job: vuln-scan
+      optional: true
+    - job: image-scan
+      optional: true
   script:
     - command -v curl >/dev/null || apk add --no-cache curl
-    # a release that already exists for this tag is replaced
-    - 'curl -q -sS -X DELETE -H "JOB-TOKEN: $CI_JOB_TOKEN" "$CI_API_V4_URL/projects/$CI_PROJECT_ID/releases/$CI_COMMIT_TAG" || true'
+    - |
+      # a release that already exists for this tag is replaced; fail-closed: only HTTP 404 means there is none
+      url="$CI_API_V4_URL/projects/$CI_PROJECT_ID/releases/$CI_COMMIT_TAG"
+      code="$(curl -q -sS -o /dev/null -w '%{http_code}' -H "JOB-TOKEN: $CI_JOB_TOKEN" "$url")"
+      case "$code" in
+        200) curl -q -sSf -o /dev/null -X DELETE -H "JOB-TOKEN: $CI_JOB_TOKEN" "$url" ;;
+        404) ;;
+        *) echo "looking up release $CI_COMMIT_TAG failed (HTTP $code)"; exit 1 ;;
+      esac
     - mkdir -p binaries
     - echo "Creating release ${CI_COMMIT_TAG}"
     # RELEASE_VERSION comes from build:linux-amd64's dotenv (`needs` above) -
@@ -44172,11 +44323,26 @@ release:beta:
   needs:
     - build:beta
     - sbom:beta
+    # needs skips the stage order, so every check is named here
+    - lint
     - test
+    - secret-scan
+    - workflow-policy
+    - job: vuln-scan
+      optional: true
+    - job: image-scan
+      optional: true
   script:
     - command -v curl >/dev/null || apk add --no-cache curl
-    # a release that already exists for this tag is replaced
-    - 'curl -q -sS -X DELETE -H "JOB-TOKEN: $CI_JOB_TOKEN" "$CI_API_V4_URL/projects/$CI_PROJECT_ID/releases/$CI_COMMIT_TAG" || true'
+    - |
+      # a release that already exists for this tag is replaced; fail-closed: only HTTP 404 means there is none
+      url="$CI_API_V4_URL/projects/$CI_PROJECT_ID/releases/$CI_COMMIT_TAG"
+      code="$(curl -q -sS -o /dev/null -w '%{http_code}' -H "JOB-TOKEN: $CI_JOB_TOKEN" "$url")"
+      case "$code" in
+        200) curl -q -sSf -o /dev/null -X DELETE -H "JOB-TOKEN: $CI_JOB_TOKEN" "$url" ;;
+        404) ;;
+        *) echo "looking up release $CI_COMMIT_TAG failed (HTTP $code)"; exit 1 ;;
+      esac
     - mkdir -p binaries
     # VERSION comes from build:beta's dotenv (RELEASE_VERSION) - never
     # recomputed here, so the release tag always matches the identity
@@ -44237,11 +44403,26 @@ release:alpha:
   needs:
     - build:alpha
     - sbom:alpha
+    # needs skips the stage order, so every check is named here
+    - lint
     - test
+    - secret-scan
+    - workflow-policy
+    - job: vuln-scan
+      optional: true
+    - job: image-scan
+      optional: true
   script:
     - command -v curl >/dev/null || apk add --no-cache curl
-    # a release that already exists for this tag is replaced
-    - 'curl -q -sS -X DELETE -H "JOB-TOKEN: $CI_JOB_TOKEN" "$CI_API_V4_URL/projects/$CI_PROJECT_ID/releases/$CI_COMMIT_TAG" || true'
+    - |
+      # a release that already exists for this tag is replaced; fail-closed: only HTTP 404 means there is none
+      url="$CI_API_V4_URL/projects/$CI_PROJECT_ID/releases/$CI_COMMIT_TAG"
+      code="$(curl -q -sS -o /dev/null -w '%{http_code}' -H "JOB-TOKEN: $CI_JOB_TOKEN" "$url")"
+      case "$code" in
+        200) curl -q -sSf -o /dev/null -X DELETE -H "JOB-TOKEN: $CI_JOB_TOKEN" "$url" ;;
+        404) ;;
+        *) echo "looking up release $CI_COMMIT_TAG failed (HTTP $code)"; exit 1 ;;
+      esac
     - mkdir -p binaries
     # VERSION comes from build:alpha's dotenv (RELEASE_VERSION) - never
     # recomputed here, so the release tag always matches the identity
@@ -44302,11 +44483,26 @@ release:devel:
   needs:
     - build:devel
     - sbom:devel
+    # needs skips the stage order, so every check is named here
+    - lint
     - test
+    - secret-scan
+    - workflow-policy
+    - job: vuln-scan
+      optional: true
+    - job: image-scan
+      optional: true
   script:
     - command -v curl >/dev/null || apk add --no-cache curl
-    # a release that already exists for this tag is replaced
-    - 'curl -q -sS -X DELETE -H "JOB-TOKEN: $CI_JOB_TOKEN" "$CI_API_V4_URL/projects/$CI_PROJECT_ID/releases/$CI_COMMIT_TAG" || true'
+    - |
+      # a release that already exists for this tag is replaced; fail-closed: only HTTP 404 means there is none
+      url="$CI_API_V4_URL/projects/$CI_PROJECT_ID/releases/$CI_COMMIT_TAG"
+      code="$(curl -q -sS -o /dev/null -w '%{http_code}' -H "JOB-TOKEN: $CI_JOB_TOKEN" "$url")"
+      case "$code" in
+        200) curl -q -sSf -o /dev/null -X DELETE -H "JOB-TOKEN: $CI_JOB_TOKEN" "$url" ;;
+        404) ;;
+        *) echo "looking up release $CI_COMMIT_TAG failed (HTTP $code)"; exit 1 ;;
+      esac
     - mkdir -p binaries
     # VERSION comes from build:devel's dotenv (RELEASE_VERSION) - never
     # recomputed here, so the release tag always matches the identity
@@ -44367,15 +44563,28 @@ release:daily:
   needs:
     - build:daily
     - sbom:daily
+    # needs skips the stage order, so every check is named here
+    - lint
     - test
+    - secret-scan
+    - workflow-policy
+    - job: vuln-scan
+      optional: true
+    - job: image-scan
+      optional: true
   before_script:
-    # Delete previous rolling daily release + tag via GitLab Releases API
-    - >
-      curl --request DELETE --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}"
-      "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/releases/daily" || true
-    - >
-      curl --request DELETE --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}"
-      "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/repository/tags/daily" || true
+    - command -v curl >/dev/null || apk add --no-cache curl
+    # fail-closed: only HTTP 404 means absent; any other failure stops the job
+    - |
+      for path in releases/daily repository/tags/daily; do
+        url="${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/${path}"
+        code="$(curl -q -sS -o /dev/null -w '%{http_code}' -H "PRIVATE-TOKEN: ${GITLAB_TOKEN}" "$url")"
+        case "$code" in
+          200) curl -q -sSf -o /dev/null -X DELETE -H "PRIVATE-TOKEN: ${GITLAB_TOKEN}" "$url" ;;
+          404) ;;
+          *) echo "looking up ${path} failed (HTTP $code)"; exit 1 ;;
+        esac
+      done
   script:
     - mkdir -p binaries
     # Daily identity is the commit, not a timestamp - matches build:daily
@@ -44398,6 +44607,7 @@ release:daily:
     expire_in: 1 day
   release:
     tag_name: "daily"
+    ref: "$CI_COMMIT_SHA"
     name: "Daily Build ${RELEASE_VERSION}"
     description: "Daily build: ${RELEASE_VERSION}"
     assets:
@@ -44703,6 +44913,109 @@ Jenkins provides equivalent functionality to GitHub Actions, Gitea Actions, and 
 All projects MUST have a `Jenkinsfile` in the repository root.
 
 ```groovy
+// Publish ${RELDIR} to the provider's release page. The release with the same tag is replaced (daily: its tag too);
+// only "not found" counts as absent, every other failure stops the build
+def publishRelease() {
+    withCredentials([string(credentialsId: env.GIT_CREDENTIALS_ID, variable: 'GIT_TOKEN')]) {
+        sh '''
+            set -eu
+            export TAG="${TAG_NAME:-daily}"
+            export REPO="${PROJECT_ORG}/${INTERNAL_NAME}"
+            export COMMIT_SHA="$(git rev-parse HEAD)"
+            export PRERELEASE=true
+            [ "$BUILD_TYPE" != release ] || export PRERELEASE=false
+            mkdir -p "${PROJECT_TMP_DIR}/runs"
+            NOTES="$(mktemp "${PROJECT_TMP_DIR}/runs/${INTERNAL_NAME}-XXXXXX")"
+            trap 'rm -f "$NOTES"' EXIT
+            if [ "$BUILD_TYPE" = daily ]; then
+                export NAME="Daily Build ${VERSION}"
+                echo "Daily build: ${VERSION}" > "$NOTES"
+            else
+                export NAME="$TAG"
+                case "$BUILD_TYPE" in
+                    release) set -- --match '[0-9]*' --match 'v[0-9]*' --match 'V[0-9]*' --exclude '*-beta' --exclude '*-alpha' --exclude '*-devel' ;;
+                    *) set -- --match "*-${BUILD_TYPE}" ;;
+                esac
+                PREV="$(git describe --tags --abbrev=0 "$@" "${TAG}^" 2>/dev/null || true)"
+                RANGE="${PREV:+$PREV..}${TAG}"
+                {
+                    echo "## Changes"
+                    git log --no-merges --format='- %s (%h)' "$RANGE"
+                    BREAKING="$(git log --no-merges --format='- %s (%h)' --grep='BREAKING CHANGE' "$RANGE")"
+                    echo
+                    echo "## Breaking changes"
+                    echo "${BREAKING:-None.}"
+                } > "$NOTES"
+            fi
+            docker run --rm -i --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -dc '0-9a-f' | cut -c1-8)" -e GIT_TOKEN -e GIT_PROVIDER -e GIT_FQDN -e REPO -e TAG -e NAME -e VERSION -e COMMIT_SHA -e PRERELEASE -e PROJECT_NAME -v "${RELDIR}:/dist:ro" -v "${NOTES}:/notes.md:ro" casjaysdev/go:latest sh -s <<'PUBLISH'
+set -eu
+fail() { echo "$1 failed: HTTP $code" >&2; exit 1; }
+# request URL with curl arguments; sets code, the body goes to /tmp/body
+req() { code="$(curl -q -sS -o /tmp/body -w '%{http_code}' "$@")"; }
+case "$GIT_PROVIDER" in
+    github) API="https://api.github.com/repos/$REPO"; AUTH="Authorization: Bearer $GIT_TOKEN" ;;
+    gitea|forgejo) API="https://$GIT_FQDN/api/v1/repos/$REPO"; AUTH="Authorization: token $GIT_TOKEN" ;;
+    gitlab) API="https://$GIT_FQDN/api/v4/projects/$(printf '%s' "$REPO" | sed 's|/|%2F|g')"; AUTH="PRIVATE-TOKEN: $GIT_TOKEN" ;;
+    *) echo "unknown GIT_PROVIDER: $GIT_PROVIDER" >&2; exit 1 ;;
+esac
+# delete URL only when the lookup finds it
+drop() {
+    req -H "$AUTH" "$1"
+    case "$code" in
+        200) req -X DELETE -H "$AUTH" "$2"; case "$code" in 200|204) ;; *) fail "delete $2" ;; esac ;;
+        404) ;;
+        *) fail "lookup $1" ;;
+    esac
+}
+case "$GIT_PROVIDER" in
+    github)
+        req -H "$AUTH" "$API/releases/tags/$TAG"
+        case "$code" in
+            200) drop "$API/releases/tags/$TAG" "$API/releases/$(jq -r .id /tmp/body)" ;;
+            404) ;;
+            *) fail "release lookup" ;;
+        esac
+        [ "$TAG" != daily ] || drop "$API/git/ref/tags/$TAG" "$API/git/refs/tags/$TAG"
+        ;;
+    gitlab)
+        drop "$API/releases/$TAG" "$API/releases/$TAG"
+        [ "$TAG" != daily ] || drop "$API/repository/tags/$TAG" "$API/repository/tags/$TAG"
+        ;;
+    *)
+        drop "$API/releases/tags/$TAG" "$API/releases/tags/$TAG"
+        [ "$TAG" != daily ] || drop "$API/tags/$TAG" "$API/tags/$TAG"
+        ;;
+esac
+if [ "$GIT_PROVIDER" = gitlab ]; then
+    links='[]'
+    for file in /dist/*; do
+        url="$API/packages/generic/$PROJECT_NAME/$VERSION/${file##*/}"
+        req -X PUT -H "$AUTH" --upload-file "$file" "$url"
+        [ "$code" = 201 ] || fail "upload ${file##*/}"
+        links="$(printf '%s' "$links" | jq --arg n "${file##*/}" --arg u "$url" '. + [{name: $n, url: $u}]')"
+    done
+    jq -n --arg t "$TAG" --arg n "$NAME" --arg c "$COMMIT_SHA" --rawfile b /notes.md --argjson l "$links" '{tag_name: $t, ref: $c, name: $n, description: $b, assets: {links: $l}}' > /tmp/release.json
+    req -X POST -H "$AUTH" -H 'Content-Type: application/json' --data-binary @/tmp/release.json "$API/releases"
+    [ "$code" = 201 ] || fail "create release"
+    exit 0
+fi
+jq -n --arg t "$TAG" --arg n "$NAME" --arg c "$COMMIT_SHA" --rawfile b /notes.md --argjson p "$PRERELEASE" '{tag_name: $t, target_commitish: $c, name: $n, body: $b, prerelease: $p}' > /tmp/release.json
+req -X POST -H "$AUTH" -H 'Content-Type: application/json' --data-binary @/tmp/release.json "$API/releases"
+[ "$code" = 201 ] || fail "create release"
+id="$(jq -r .id /tmp/body)"
+for file in /dist/*; do
+    if [ "$GIT_PROVIDER" = github ]; then
+        req -X POST -H "$AUTH" -H 'Content-Type: application/octet-stream' --data-binary "@$file" "https://uploads.github.com/repos/$REPO/releases/$id/assets?name=${file##*/}"
+    else
+        req -X POST -H "$AUTH" -F "attachment=@$file" "$API/releases/$id/assets?name=${file##*/}"
+    fi
+    [ "$code" = 201 ] || fail "upload ${file##*/}"
+done
+PUBLISH
+        '''
+    }
+}
+
 pipeline {
     options {
         timeout(time: 240, unit: 'MINUTES')
@@ -44740,18 +45053,21 @@ pipeline {
         // ----- GITHUB (default) -----
         GIT_FQDN = 'github.com'
         // Jenkins credentials ID
+        GIT_PROVIDER = 'github'
         GIT_CREDENTIALS_ID = 'github-token'
         REGISTRY = "ghcr.io/${PROJECT_ORG}/${INTERNAL_NAME}".toLowerCase()
         DOCS_URL = "https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}/tree/main/docs"
 
         // ----- GITEA / FORGEJO (self-hosted) -----
         // GIT_FQDN = 'git.example.com'  // Your Gitea/Forgejo domain
+        // GIT_PROVIDER = 'gitea'
         // GIT_CREDENTIALS_ID = 'gitea-token'  // Jenkins credentials ID
         // REGISTRY = "${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}".toLowerCase()
         // DOCS_URL = "https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}/src/branch/main/docs"
 
         // ----- GITLAB (gitlab.com or self-hosted) -----
         // GIT_FQDN = 'gitlab.com'  // or your self-hosted GitLab domain
+        // GIT_PROVIDER = 'gitlab'
         // GIT_CREDENTIALS_ID = 'gitlab-token'  // Jenkins credentials ID
         // REGISTRY = "registry.${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}".toLowerCase()
         // DOCS_URL = "https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}/-/tree/main/docs"
@@ -45266,6 +45582,9 @@ pipeline {
             }
             steps {
                 sh '''
+                    # start empty: assets of an earlier build never reach this release
+                    rm -rf "${RELDIR}"
+                    mkdir -p "${RELDIR}"
                     echo "${VERSION}" > ${RELDIR}/version.txt
 
                     for f in ${BINDIR}/${PROJECT_NAME}-*; do
@@ -45298,6 +45617,7 @@ pipeline {
                 // archiveArtifacts accepts only workspace files; the stage post block removes this run-scoped copy.
                 sh 'mkdir -p "${ARCHIVE_DIR}" && cp -a "${RELDIR}/." "${ARCHIVE_DIR}/"'
                 archiveArtifacts artifacts: "${ARCHIVE_DIR}/*", fingerprint: true
+                script { publishRelease() }
             }
             post {
                 always {
@@ -45314,6 +45634,9 @@ pipeline {
             }
             steps {
                 sh '''
+                    # start empty: assets of an earlier build never reach this release
+                    rm -rf "${RELDIR}"
+                    mkdir -p "${RELDIR}"
                     echo "${VERSION}" > ${RELDIR}/version.txt
 
                     for f in ${BINDIR}/${PROJECT_NAME}-*; do
@@ -45345,6 +45668,7 @@ pipeline {
                 '''
                 sh 'mkdir -p "${ARCHIVE_DIR}" && cp -a "${RELDIR}/." "${ARCHIVE_DIR}/"'
                 archiveArtifacts artifacts: "${ARCHIVE_DIR}/*", fingerprint: true
+                script { publishRelease() }
             }
             post {
                 always {
@@ -45361,6 +45685,9 @@ pipeline {
             }
             steps {
                 sh '''
+                    # start empty: assets of an earlier build never reach this release
+                    rm -rf "${RELDIR}"
+                    mkdir -p "${RELDIR}"
                     echo "${VERSION}" > ${RELDIR}/version.txt
 
                     for f in ${BINDIR}/${PROJECT_NAME}-*; do
@@ -45392,6 +45719,7 @@ pipeline {
                 '''
                 sh 'mkdir -p "${ARCHIVE_DIR}" && cp -a "${RELDIR}/." "${ARCHIVE_DIR}/"'
                 archiveArtifacts artifacts: "${ARCHIVE_DIR}/*", fingerprint: true
+                script { publishRelease() }
             }
             post {
                 always {
@@ -45408,6 +45736,9 @@ pipeline {
             }
             steps {
                 sh '''
+                    # start empty: assets of an earlier build never reach this release
+                    rm -rf "${RELDIR}"
+                    mkdir -p "${RELDIR}"
                     echo "${VERSION}" > ${RELDIR}/version.txt
 
                     for f in ${BINDIR}/${PROJECT_NAME}-*; do
@@ -45439,6 +45770,7 @@ pipeline {
                 '''
                 sh 'mkdir -p "${ARCHIVE_DIR}" && cp -a "${RELDIR}/." "${ARCHIVE_DIR}/"'
                 archiveArtifacts artifacts: "${ARCHIVE_DIR}/*", fingerprint: true
+                script { publishRelease() }
             }
             post {
                 always {
@@ -45455,6 +45787,9 @@ pipeline {
             }
             steps {
                 sh '''
+                    # start empty: assets of an earlier build never reach this release
+                    rm -rf "${RELDIR}"
+                    mkdir -p "${RELDIR}"
                     echo "${VERSION}" > ${RELDIR}/version.txt
 
                     for f in ${BINDIR}/${PROJECT_NAME}-*; do
@@ -45486,6 +45821,7 @@ pipeline {
                 '''
                 sh 'mkdir -p "${ARCHIVE_DIR}" && cp -a "${RELDIR}/." "${ARCHIVE_DIR}/"'
                 archiveArtifacts artifacts: "${ARCHIVE_DIR}/*", fingerprint: true
+                script { publishRelease() }
             }
             post {
                 always {
@@ -45708,10 +46044,12 @@ Create a **Secret text** credential for your git provider's API token:
 
 | Provider | Permissions |
 |----------|-------------|
-| GitHub | `write:packages`, `read:packages`, `delete:packages` |
-| Gitea/Forgejo | `package:write` (or `write:package`) |
-| GitLab | `write_registry`, `read_registry` |
+| GitHub | `repo` (releases and tags; `public_repo` is enough on a public repository; fine-grained token: Contents read and write), `write:packages`, `read:packages`, `delete:packages` |
+| Gitea/Forgejo | `write:repository` (releases and tags), `package:write` (or `write:package`) |
+| GitLab | `api` (releases, tags, generic packages), `write_registry`, `read_registry` |
 | Docker Hub | Read/Write access |
+
+The release stages publish to the provider release page with this token. It carries no attestation identity: provenance is attached only where the CI identity can produce one (GitHub Actions, through the release job's `id-token: write` and `attestations: write`), so a Jenkins release ships without provenance and never claims it.
 
 ### Provider Configuration
 
@@ -45720,18 +46058,21 @@ In the Jenkinsfile, uncomment the appropriate block:
 ```groovy
 // ----- GITHUB (default) -----
 GIT_FQDN = 'github.com'
+GIT_PROVIDER = 'github'
 GIT_CREDENTIALS_ID = 'github-token'
 REGISTRY = "ghcr.io/${PROJECT_ORG}/${INTERNAL_NAME}".toLowerCase()
 DOCS_URL = "https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}/tree/main/docs"
 
 // ----- GITEA / FORGEJO (self-hosted) -----
 // GIT_FQDN = 'git.example.com'
+// GIT_PROVIDER = 'gitea'
 // GIT_CREDENTIALS_ID = 'gitea-token'
 // REGISTRY = "${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}".toLowerCase()
 // DOCS_URL = "https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}/src/branch/main/docs"
 
 // ----- GITLAB (gitlab.com or self-hosted) -----
 // GIT_FQDN = 'gitlab.com'
+// GIT_PROVIDER = 'gitlab'
 // GIT_CREDENTIALS_ID = 'gitlab-token'
 // REGISTRY = "registry.${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}".toLowerCase()
 // DOCS_URL = "https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}/-/tree/main/docs"
@@ -46160,6 +46501,7 @@ A script that starts a container, sidecar or network records each exact name and
 2. **Phase 2 — Binary Validation** (`./tests/*.sh`) — compiled binary behavior, debugging — the basic tier runs inside `make test`; the other scripts are **manual, developer-initiated**
 
 **Integration tests MUST be comprehensive:**
+- ✓ Test terminal output safety: data holding escape sequences, C1 and bidirectional controls reaches a terminal only as visible escapes in `table`, `plain`, errors and the TUI; `json` stays valid and decodes to the same data; piped `plain` output and saved files are byte for byte, and saved files have no execute bit
 - ✓ Test ALL project-specific endpoints (IDEA.md)
 - ✓ If project has CRUD → Test full CRUD (Create, Read, Update, Delete)
 - ✓ Test both API endpoints (`/api/{api_version}/*`) AND frontend routes (`/**`)
@@ -53617,7 +53959,7 @@ func selectSetupMode() SetupMode {
 
 **One shared setup flow:** the GUI, TUI and inline-prompt wizards expose the same connection and persistence options (server URL, optional API token, Save to configuration, Set as default server). The GUI wizard adds exactly one extra, Start automatically on login (an OS autostart entry), which has no TUI or inline equivalent.
 
-**Persistence.** `Save to configuration` writes the server URL to `server.url` and the token to `auth.token` of the `cli.yml` in use: the default one, or the file named by `--config {file}` for a named profile (the wizard never asks for a profile name; the profile is the file). `Set as default server` matters only when the wizard runs with `--config {file}`: it also writes the same two values to the default `cli.yml`, so a run without `--config` uses that server; without `--config` both options write the same file and the second changes nothing. With `Save to configuration` unchecked nothing is written and the values apply to this run only.
+**Persistence.** `Save to configuration` writes the server URL to `server.url` and the token to `auth.token` of the `cli.yml` in use: the default one, or the file named by `--config {file}` for a named profile (the wizard never asks for a profile name; the profile is the file). `Set as default server` matters only when the wizard runs with `--config {file}`: it also writes the same two values to the default `cli.yml`, so a run without `--config` uses that server; without `--config` both options write the same file and the second changes nothing. With `Save to configuration` unchecked nothing is written and the values apply to this run only. A `--config` file outside `{config_dir}` is read-only, and that rule takes precedence: there `Save to configuration` is unavailable (the wizards show it disabled with the reason, and the inline wizard does not ask), while `Set as default server` still writes the default `cli.yml`.
 
 **Inline wizard.** The wizard runs inline when the terminal cannot draw a full-screen UI: wherever the detection above returns TUI but the terminal has fewer than 40 columns, and under `TERM=dumb`, where the mode is CLI (never TUI) and a first run with no server configured on an interactive terminal still starts this inline wizard instead of failing (its prompts are plain lines with no escape sequences). It asks the same things as sequential prompts: server URL, API token (hidden input, an empty answer is allowed), `Save to configuration [Y/n]` and `Set as default server [y/N]`, then runs the same connection test and applies the same persistence rules. With no terminal on stdin or stdout (a script, cron, a pipe) no wizard runs: the CLI exits with a usage error (exit `2`) that names `server.url` of `cli.yml` as the way to configure it.
 
@@ -53947,6 +54289,7 @@ package cli
 import (
     "fmt"
     "os"
+    "project/common/terminal"
     "project/common/theme"
 )
 
@@ -53954,6 +54297,8 @@ import (
 // hex ThemePalette (see "CLI/TUI Color Mapping"); o.palette is a
 // TerminalPalette, not a ThemePalette
 func (o *Output) PrintSuccess(msg string) {
+    // the message may carry server data
+    msg = terminal.CleanLine(msg)
     if o.colors {
         fmt.Printf("\033[38;5;%sm%s\033[0m\n", o.palette.Success, msg)
     } else {
@@ -53963,6 +54308,8 @@ func (o *Output) PrintSuccess(msg string) {
 
 // Errors go to stderr, never stdout ("Exit Codes" and the error rule of this part)
 func (o *Output) PrintError(msg string) {
+    // the message may carry server data
+    msg = terminal.CleanLine(msg)
     if o.colors {
         fmt.Fprintf(os.Stderr, "\033[38;5;%sm%s\033[0m\n", o.palette.Error, msg)
     } else {
@@ -54437,7 +54784,7 @@ The client uses the same user directory structure as the server in user mode. Th
 - `C:\ProgramData\` (Windows system data)
 - Any other system-owned directory for CLI config/data/cache/logs
 
-**User-selected paths are the exception.** The ban covers the CLI's own default state locations. A path the user names with `--config` or `logging.file` may be anywhere the invoking user can read (config) or write (log), including `/etc/...`, and does not move the CLI's state into a system directory. For such a path the CLI never escalates privileges, never changes its owner or mode, and never creates directories outside `{config_dir}` or `{log_dir}`. `--config` is read-only: a missing file outside `{config_dir}` is an error (a new file is created only inside `{config_dir}`); on Unix the CLI refuses a config file that is writable by group or others, and warns once when a file holding a token or password is readable by group or others. `logging.file` takes an absolute path whose parent directory already exists and is writable (else the CLI warns once and logs to `{log_dir}/cli.log`); the CLI creates the file with mode `0600` and rotates it by the `log` settings.
+**User-selected paths are the exception.** The ban covers the CLI's own default state locations. A path the user names with `--config` or `logging.file` may be anywhere the invoking user can read (config) or write (log), including `/etc/...`, and does not move the CLI's state into a system directory. For such a path the CLI never escalates privileges, never changes its owner or mode, and never creates directories outside `{config_dir}` or `{log_dir}`. A `--config` file inside `{config_dir}` is a profile the CLI may write; one outside `{config_dir}` is read-only and the CLI never writes it. A missing file outside `{config_dir}` is an error (a new file is created only inside `{config_dir}`); on Unix the CLI refuses a config file that is writable by group or others, and warns once when a file holding a token or password is readable by group or others. `logging.file` takes an absolute path whose parent directory already exists and is writable (else the CLI warns once and logs to `{log_dir}/cli.log`); the CLI creates the file with mode `0600` and rotates it by the `log` settings.
 
 #### CLI Startup Sequence
 
@@ -55690,6 +56037,8 @@ func (c *APIClient) doAPIRequest(method, apiURL string, body io.Reader) (*APIRes
 
 ## Output Formats
 
+Every format follows "Terminal Output and Data Safety" (PART 8): data is cleaned before it reaches a terminal, `json` carries it escaped, and piped `plain` output and saved files are byte for byte.
+
 ### JSON
 
 ```bash
@@ -55706,13 +56055,13 @@ $ {project_name}-cli get abc123 --format json
 
 ```bash
 $ {project_name}-cli list --format table
-┌──────────┬─────────────────────────────────────────────┬──────────┬─────────────┐
-│ ID       │ Content                                     │ Language │ Expires     │
-├──────────┼─────────────────────────────────────────────┼──────────┼─────────────┤
-│ abc123   │ Hello world example code snippet            │ go       │ 2025-01-20  │
-│ def456   │ Python decorator pattern example            │ python   │ 2025-01-21  │
-│ ghi789   │ Bash script for deployment                  │ bash     │ 2025-01-22  │
-└──────────┴─────────────────────────────────────────────┴──────────┴─────────────┘
+┌──────────┬─────────────────────────────────────────────┬──────────┬──────────────────┐
+│ ID       │ Content                                     │ Language │ Expires          │
+├──────────┼─────────────────────────────────────────────┼──────────┼──────────────────┤
+│ abc123   │ Hello world example code snippet            │ go       │ January 20, 2025 │
+│ def456   │ Python decorator pattern example            │ python   │ January 21, 2025 │
+│ ghi789   │ Bash script for deployment                  │ bash     │ January 22, 2025 │
+└──────────┴─────────────────────────────────────────────┴──────────┴──────────────────┘
 ```
 
 ### Plain
@@ -57667,6 +58016,7 @@ make docker
 - [ ] `-h` (help) and `-v` (version) are the ONLY short flags
 - [ ] All other flags are long-form only (`--config`, `--port`, etc.)
 - [ ] `--color` available on all binaries: `auto` or any truthy/falsey value, `--color=value` and `--color value`
+- [ ] CLI and TUI output is formatted for a person, and data is cleaned of control characters and escape sequences before it reaches a terminal ("Terminal Output and Data Safety")
 - [ ] `--lang CODE` available on all binaries
 - [ ] `--debug` available on all binaries
 - [ ] Flag parsing consistent across server, client
